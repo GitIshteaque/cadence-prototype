@@ -588,7 +588,7 @@ let sharedPersistentContextUserHash: string | null = null;
 let contextLaunchPromise: Promise<BrowserContext> | null = null;
 const sessions = new Map<string, InternalAgentSession>();
 
-function resolveChromiumExecutablePath(): string | undefined {
+export function resolveChromiumExecutablePath(): string | undefined {
   const candidates: string[] = [];
 
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {

@@ -1,9 +1,10 @@
 import fs from 'fs';
+import { chromium } from 'playwright-core';
 import {
   classifyAndRankCompanyEmails,
   extractContactsFromHtmlOrText,
 } from './geminiClient.ts';
-import { getPersistentBrowserContext } from './browserAgentService.ts';
+import { resolveChromiumExecutablePath } from './browserAgentService.ts';
 import { resolveCompanyDomainAndCrawl } from './jobScraperService.ts';
 import { normalizeAccountEmail, resolveUserSubPath } from './userIsolation.ts';
 
@@ -116,6 +117,15 @@ export function formatMapsOfficesCsv(accountEmail?: string | null): {
   };
 }
 
+async function captureMapsScreenshot(page: import('playwright-core').Page): Promise<string> {
+  try {
+    const buf = await page.screenshot({ type: 'jpeg', quality: 55 });
+    return `data:image/jpeg;base64,${buf.toString('base64')}`;
+  } catch {
+    return '';
+  }
+}
+
 export async function runLiveKolkataMapsScrape(params: {
   roleQuery: string;
   zoneId: KolkataZoneId;
@@ -129,6 +139,7 @@ export async function runLiveKolkataMapsScrape(params: {
     completedCount: number;
     totalCount: number;
     etaSeconds: number;
+    screenshotDataUrl?: string;
   }) => void;
   onRow: (row: LiveMapsOfficeRow) => void;
 }): Promise<LiveMapsOfficeRow[]> {
@@ -158,14 +169,41 @@ export async function runLiveKolkataMapsScrape(params: {
     return Math.max(0, Math.round(perItem * Math.max(0, total - done)));
   };
 
-  let ctx: Awaited<ReturnType<typeof getPersistentBrowserContext>> | null = null;
-  try {
-    ctx = await getPersistentBrowserContext(cleanEmail);
-  } catch {
-    ctx = null;
+  let execPath: string | undefined;
+  let extraArgs: string[] = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled'];
+  if (process.env.VERCEL === '1') {
+    const sparticuz = await import('@sparticuz/chromium');
+    execPath = await sparticuz.default.executablePath();
+    if (Array.isArray(sparticuz.default.args)) {
+      extraArgs = [...sparticuz.default.args, '--disable-blink-features=AutomationControlled'];
+    }
+  } else {
+    execPath = resolveChromiumExecutablePath();
   }
 
-  const page = ctx ? await ctx.newPage() : null;
+  if (!execPath) {
+    params.onProgress({
+      phase: 'Browser unavailable',
+      zoneLabel: zones[0]?.label || 'Kolkata',
+      currentOffice: 'Chromium executable not found on this machine.',
+      completedCount: 0,
+      totalCount: 0,
+      etaSeconds: 0,
+    });
+    return [];
+  }
+
+  const browser = await chromium.launch({
+    executablePath: execPath,
+    headless: true,
+    args: extraArgs,
+  });
+
+  const page = await browser.newPage({
+    viewport: { width: 1200, height: 760 },
+    locale: 'en-IN',
+    timezoneId: 'Asia/Kolkata',
+  });
 
   try {
     for (const zone of zones) {
@@ -181,108 +219,120 @@ export async function runLiveKolkataMapsScrape(params: {
         etaSeconds: computeEta(completed, totalEstimated),
       });
 
-      if (page) {
-        try {
-          await page.goto(
-            `https://www.google.com/maps/search/${encodeURIComponent(query)}`,
-            { waitUntil: 'domcontentloaded', timeout: 14000 }
-          );
-          await page.waitForTimeout(2200);
+      try {
+        await page.goto(
+          `https://www.google.com/maps/search/${encodeURIComponent(query)}`,
+          { waitUntil: 'domcontentloaded', timeout: 15000 }
+        );
+        await page.waitForTimeout(2800);
 
-          const cards = page.locator('a.hfpxzc');
-          const count = Math.min(maxPerZone, await cards.count().catch(() => 0));
+        const cards = page.locator('a.hfpxzc');
+        const count = Math.min(maxPerZone, await cards.count().catch(() => 0));
+        const zoneShot = await captureMapsScreenshot(page);
 
-          for (let i = 0; i < count; i++) {
-            if (params.signal?.aborted) break;
-            const card = cards.nth(i);
-            const ariaName = ((await card.getAttribute('aria-label').catch(() => '')) || '').trim();
-            const href = ((await card.getAttribute('href').catch(() => '')) || '').trim();
-            if (!ariaName) continue;
+        params.onProgress({
+          phase: `Found ${count} offices in ${zone.label}`,
+          zoneLabel: zone.label,
+          currentOffice: count > 0 ? `Starting extraction in ${zone.label}...` : `No cards found in ${zone.label}`,
+          completedCount: completed,
+          totalCount: totalEstimated,
+          etaSeconds: computeEta(completed, totalEstimated),
+          screenshotDataUrl: zoneShot,
+        });
 
-            params.onProgress({
-              phase: `Extracting ${zone.label}`,
-              zoneLabel: zone.label,
-              currentOffice: ariaName,
-              completedCount: completed,
-              totalCount: totalEstimated,
-              etaSeconds: computeEta(completed, totalEstimated),
-            });
+        for (let i = 0; i < count; i++) {
+          if (params.signal?.aborted) break;
+          const card = cards.nth(i);
+          const ariaName = ((await card.getAttribute('aria-label').catch(() => '')) || '').trim();
+          const href = ((await card.getAttribute('href').catch(() => '')) || '').trim();
+          if (!ariaName) continue;
 
-            await card.click({ timeout: 3000 }).catch(() => undefined);
-            await page.waitForTimeout(1400);
+          await card.click({ timeout: 3500 }).catch(() => undefined);
+          await page.waitForTimeout(1500);
+          const cardShot = await captureMapsScreenshot(page);
 
-            const details = await page
-              .evaluate(() => {
-                const addressEl = document.querySelector('button[data-item-id="address"] .Io6YTe');
-                const phoneEl = document.querySelector('button[data-item-id^="phone:tel:"] .Io6YTe');
-                const webEl = document.querySelector('a[data-item-id="authority"]') as HTMLAnchorElement | null;
-                return {
-                  address: (addressEl?.textContent || '').trim(),
-                  phone: (phoneEl?.textContent || '').trim(),
-                  website: (webEl?.href || '').trim(),
-                };
-              })
-              .catch(() => ({ address: '', phone: '', website: '' }));
+          params.onProgress({
+            phase: `Extracting ${zone.label}`,
+            zoneLabel: zone.label,
+            currentOffice: ariaName,
+            completedCount: completed,
+            totalCount: totalEstimated,
+            etaSeconds: computeEta(completed, totalEstimated),
+            screenshotDataUrl: cardShot,
+          });
 
-            let hrEmail = '';
-            let phone = details.phone;
+          const details = await page
+            .evaluate(() => {
+              const addressEl = document.querySelector('button[data-item-id="address"] .Io6YTe');
+              const phoneEl = document.querySelector('button[data-item-id^="phone:tel:"] .Io6YTe');
+              const webEl = document.querySelector('a[data-item-id="authority"]') as HTMLAnchorElement | null;
+              return {
+                address: (addressEl?.textContent || '').trim(),
+                phone: (phoneEl?.textContent || '').trim(),
+                website: (webEl?.href || '').trim(),
+              };
+            })
+            .catch(() => ({ address: '', phone: '', website: '' }));
 
-            if (details.website) {
-              try {
-                const ctrl = new AbortController();
-                const timer = setTimeout(() => ctrl.abort(), 3200);
-                const res = await fetch(details.website, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
-                if (res.ok) {
-                  const html = (await res.text()).slice(0, 180000);
-                  const extracted = extractContactsFromHtmlOrText({ html, text: html });
-                  const ranked = classifyAndRankCompanyEmails({
-                    emails: extracted.emails,
-                    companyName: ariaName,
-                    companyWebsiteUrl: details.website,
-                    scrapedFromOfficialWebsite: true,
-                  });
-                  hrEmail = ranked.bestEmail || '';
-                  if (!phone && extracted.phones[0]) phone = extracted.phones[0];
-                }
-              } catch {
-                // ignore website crawl timeout
+          let hrEmail = '';
+          let phone = details.phone;
+
+          if (details.website) {
+            try {
+              const ctrl = new AbortController();
+              const timer = setTimeout(() => ctrl.abort(), 3200);
+              const res = await fetch(details.website, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+              if (res.ok) {
+                const html = (await res.text()).slice(0, 180000);
+                const extracted = extractContactsFromHtmlOrText({ html, text: html });
+                const ranked = classifyAndRankCompanyEmails({
+                  emails: extracted.emails,
+                  companyName: ariaName,
+                  companyWebsiteUrl: details.website,
+                  scrapedFromOfficialWebsite: true,
+                });
+                hrEmail = ranked.bestEmail || '';
+                if (!phone && extracted.phones[0]) phone = extracted.phones[0];
               }
-            } else {
-              try {
-                const resolved = await resolveCompanyDomainAndCrawl(ariaName, 2600);
-                if (resolved.emails[0]) hrEmail = resolved.emails[0];
-                if (!phone && resolved.phones[0]) phone = resolved.phones[0];
-              } catch {
-                // ignore
-              }
+            } catch {
+              // ignore website crawl timeout
             }
-
-            const row: LiveMapsOfficeRow = {
-              id: `${zone.id}::${ariaName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40)}`,
-              zoneId: zone.id,
-              zoneLabel: zone.label,
-              company: ariaName,
-              address: details.address || zone.hubQuery,
-              website: details.website,
-              phone,
-              hrEmail,
-              mapsUrl: href || `https://www.google.com/maps/search/${encodeURIComponent(`${ariaName} ${zone.hubQuery}`)}`,
-              extractedAt: new Date().toISOString(),
-            };
-
-            rowMap.set(row.id, row);
-            collected.push(row);
-            saveMapsOffices(cleanEmail, Array.from(rowMap.values()));
-            params.onRow(row);
-            completed += 1;
+          } else {
+            try {
+              const resolved = await resolveCompanyDomainAndCrawl(ariaName, 2600);
+              if (resolved.emails[0]) hrEmail = resolved.emails[0];
+              if (!phone && resolved.phones[0]) phone = resolved.phones[0];
+            } catch {
+              // ignore
+            }
           }
-        } catch {
-          // continue to next zone
+
+          const row: LiveMapsOfficeRow = {
+            id: `${zone.id}::${ariaName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40)}`,
+            zoneId: zone.id,
+            zoneLabel: zone.label,
+            company: ariaName,
+            address: details.address || zone.hubQuery,
+            website: details.website,
+            phone,
+            hrEmail,
+            mapsUrl: href || `https://www.google.com/maps/search/${encodeURIComponent(`${ariaName} ${zone.hubQuery}`)}`,
+            extractedAt: new Date().toISOString(),
+          };
+
+          rowMap.set(row.id, row);
+          collected.push(row);
+          saveMapsOffices(cleanEmail, Array.from(rowMap.values()));
+          params.onRow(row);
+          completed += 1;
         }
+      } catch {
+        // continue to next zone
       }
     }
   } finally {
-    await page?.close().catch(() => undefined);
+    await page.close().catch(() => undefined);
+    await browser.close().catch(() => undefined);
   }
 
   params.onProgress({

@@ -47,6 +47,7 @@ interface GoogleMapsJobsPanelProps {
   onFlagLead: (lead: DiscoveredJobLead) => Promise<void>;
   onDismissLead: (lead: DiscoveredJobLead) => Promise<void>;
   onOpenQueue: () => void;
+  onSyncLiveRowsToLeads?: (leads: DiscoveredJobLead[]) => void;
 }
 
 const DEFAULT_CENTER = { lat: 22.5726, lng: 88.3639 };
@@ -152,6 +153,7 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
   onFlagLead,
   onDismissLead,
   onOpenQueue,
+  onSyncLiveRowsToLeads,
 }) => {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [mapsPage, setMapsPage] = useState(1);
@@ -166,6 +168,7 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
     completedCount: number;
     totalCount: number;
     etaSeconds: number;
+    screenshotDataUrl?: string;
   } | null>(null);
   const [liveRows, setLiveRows] = useState<
     Array<{
@@ -236,7 +239,26 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
           } else if (ev === 'row') {
             setLiveRows((prev) => {
               const filtered = prev.filter((r) => r.id !== payload.id);
-              return [payload, ...filtered];
+              const next = [payload, ...filtered];
+              onSyncLiveRowsToLeads?.(
+                next.map((r) => ({
+                  title: `${roleQuery.trim() || 'Office Outreach'} — ${r.zoneLabel}`,
+                  company: r.company,
+                  location: r.address,
+                  workMode: 'Onsite' as const,
+                  compensation: 'Direct Office Outreach',
+                  summary: `Verified via Google Maps (${r.zoneLabel}). Address: ${r.address}${r.website ? ` | Website: ${r.website}` : ''}`,
+                  sourceUrl: r.website || r.mapsUrl,
+                  mapUrl: r.mapsUrl,
+                  requirements: ['Kolkata Verified Office', r.zoneLabel],
+                  contactEmail: r.hrEmail,
+                  contactPhone: r.phone,
+                  contactName: r.hrEmail ? 'HR / Office Desk' : '',
+                  sourcePortal: 'Google Maps',
+                  postedAt: 'Live Maps',
+                }))
+              );
+              return next;
             });
           }
         }
@@ -445,7 +467,7 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
         </div>
 
         {liveProgress && (
-          <div className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-1.5 text-xs">
+          <div className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-[#18181B]">{liveProgress.phase}</span>
               <span className="font-mono text-[#52525B]">
@@ -453,6 +475,15 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
               </span>
             </div>
             <div className="text-[#52525B] truncate">Inspecting: {liveProgress.currentOffice}</div>
+            {liveProgress.screenshotDataUrl && (
+              <div className="border border-[#E4E4E7] rounded overflow-hidden bg-black">
+                <img
+                  src={liveProgress.screenshotDataUrl}
+                  alt="Live Chromium Google Maps View"
+                  className="w-full max-h-[260px] object-contain"
+                />
+              </div>
+            )}
           </div>
         )}
 

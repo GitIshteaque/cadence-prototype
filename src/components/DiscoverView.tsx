@@ -1340,6 +1340,7 @@ export function DiscoverView({
           onFlagLead={(lead) => handleFlagLeadNow(lead, 'Flagged from Google Maps employer view for manual outreach.')}
           onDismissLead={handleDismissLead}
           onOpenQueue={onOpenQueue}
+          onSyncLiveRowsToLeads={(syncedLeads) => setLocalMapsLeads(syncedLeads)}
         />
       )}
 

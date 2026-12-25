@@ -603,6 +603,29 @@ export function SettingsView({
         </div>
       )}
 
+      {/* ANDROID APK DOWNLOAD CARD */}
+      <section className="bg-white border border-[#E4E4E7] rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold text-[#18181B]">Cadence Android App (APK)</h2>
+            <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-[#ECFDF5] text-[#15803D]">
+              v1.0.0 · Auto-Update Ready
+            </span>
+          </div>
+          <p className="text-xs text-[#52525B]">
+            Install on your Android phone for persistent portal logins, 1-tap WhatsApp + PDF CV outreach, Cloudflare Tunnel LLM support, and RAM/battery optimization.
+          </p>
+        </div>
+        <a
+          href="/downloads/cadence-android.apk"
+          download="Cadence-Career-v1.0.0.apk"
+          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#15803D] hover:bg-[#166534] rounded-md whitespace-nowrap shrink-0"
+        >
+          <Download className="w-4 h-4" />
+          Download Android APK
+        </a>
+      </section>
+
       {/* SECTION 1: YOUR PROFILE & CV + ACTIVE ACCOUNT */}
       <section className="bg-white border border-[#E4E4E7] rounded-lg p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="cv_pdfs" path="cv/" />
     <cache-path name="vault_backups" path="backups/" />
+    <cache-path name="apk_updates" path="updates/" />
 </paths>

@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
         val vault = LocalVault(applicationContext)
         val api = CadenceApiClient(vault)
         val llm = LlmRouter(vault)
+        val updater = AppUpdateManager(vault)
 
         setContent {
             var isDark by remember { mutableStateOf(vault.darkMode) }
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
                     vault = vault,
                     api = api,
                     llm = llm,
+                    updater = updater,
                     isDark = isDark,
                     onToggleDark = { next ->
                         isDark = next
@@ -57,12 +59,15 @@ fun CadenceAppShell(
     vault: LocalVault,
     api: CadenceApiClient,
     llm: LlmRouter,
+    updater: AppUpdateManager,
     isDark: Boolean,
     onToggleDark: (Boolean) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var webViewUrl by remember { mutableStateOf("https://www.linkedin.com/jobs/") }
     var statusBanner by remember { mutableStateOf<String?>(null) }
+    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var installingUpdate by remember { mutableStateOf(false) }
 
     var jobs by remember { mutableStateOf<List<JobLeadItem>>(emptyList()) }
     var appliedJobs by remember { mutableStateOf(vault.getAppliedJobs()) }
@@ -72,6 +77,14 @@ fun CadenceAppShell(
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+
+    LaunchedEffect(Unit) {
+        updater.checkForUpdate().onSuccess { info ->
+            if (info.isUpdateAvailable) {
+                updateInfo = info
+            }
+        }
+    }
 
     fun refreshLogs() {
         logs = vault.getLogs()
@@ -136,6 +149,46 @@ fun CadenceAppShell(
         }
     ) { padding ->
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                updateInfo?.takeIf { it.isUpdateAvailable }?.let { info ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Update v${info.versionName} Available",
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                if (info.releaseNotes.isNotBlank()) {
+                                    Text(info.releaseNotes, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Button(
+                                enabled = !installingUpdate,
+                                onClick = {
+                                    installingUpdate = true
+                                    scope.launch {
+                                        updater.downloadAndPromptInstall(context, info.apkUrl)
+                                            .onFailure { err ->
+                                                Toast.makeText(context, err.message, Toast.LENGTH_LONG).show()
+                                            }
+                                        installingUpdate = false
+                                    }
+                                }
+                            ) {
+                                Text(if (installingUpdate) "Downloading..." else "Install Update")
+                            }
+                        }
+                    }
+                }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (selectedTab) {
                 // TAB 0: FIND JOBS
                 0 -> {
@@ -506,8 +559,33 @@ fun CadenceAppShell(
                             Text("Block WebView Images (Saves 60% RAM & Data)")
                             Switch(checked = blockImgs, onCheckedChange = { blockImgs = it; vault.blockWebViewImages = it })
                         }
+
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        var updateCheckMsg by remember { mutableStateOf("Current version: v${BuildConfig.VERSION_NAME}") }
+                        Text("App Updates (Auto-Check)", fontWeight = FontWeight.SemiBold)
+                        Text(updateCheckMsg, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    updateCheckMsg = "Checking..."
+                                    updater.checkForUpdate()
+                                        .onSuccess { info ->
+                                            if (info.isUpdateAvailable) {
+                                                updateInfo = info
+                                                updateCheckMsg = "New version v${info.versionName} ready above!"
+                                            } else {
+                                                updateCheckMsg = "You are on the latest version (v${BuildConfig.VERSION_NAME})"
+                                            }
+                                        }
+                                        .onFailure { err -> updateCheckMsg = "Update check failed: ${err.message}" }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Check for Updates") }
                     }
                 }
+            }
+            }
             }
         }
     }

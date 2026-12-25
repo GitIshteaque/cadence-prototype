@@ -1,0 +1,6 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0.0",
+  "apkUrl": "/downloads/cadence-android.apk",
+  "releaseNotes": "Initial Android release with encrypted vault, Cloudflare Tunnel LLM router, persistent portal WebView, WhatsApp + PDF CV outreach, and RAM/battery optimization."
+}

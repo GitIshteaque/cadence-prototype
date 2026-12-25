@@ -1730,7 +1730,7 @@ function ConsultancyWorkspace() {
                 </div>
               )}
 
-              {activeView === 'discover' && (
+              <div className={activeView === 'discover' ? 'block' : 'hidden'}>
                 <DiscoverView
                   profile={profile}
                   jobs={jobs}
@@ -1757,7 +1757,7 @@ function ConsultancyWorkspace() {
                   onOpenQueue={() => setActiveView('queue')}
                   onOpenSettings={() => setActiveView('settings')}
                 />
-              )}
+              </div>
 
               {activeView === 'queue' && (
                 <ApplyQueueView

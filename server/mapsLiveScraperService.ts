@@ -346,3 +346,127 @@ export async function runLiveKolkataMapsScrape(params: {
 
   return collected;
 }
+
+export interface BackgroundMapsJobState {
+  running: boolean;
+  phase: string;
+  zoneLabel: string;
+  currentOffice: string;
+  completedCount: number;
+  totalCount: number;
+  etaSeconds: number;
+  screenshotDataUrl: string;
+  rows: LiveMapsOfficeRow[];
+  error: string;
+  updatedAt: number;
+}
+
+const backgroundMapsJobs = new Map<
+  string,
+  { state: BackgroundMapsJobState; abortController: AbortController | null }
+>();
+
+function getJobKey(accountEmail?: string | null): string {
+  return normalizeAccountEmail(accountEmail) || 'guest-default';
+}
+
+export function getBackgroundMapsScrapeStatus(accountEmail?: string | null): BackgroundMapsJobState {
+  const key = getJobKey(accountEmail);
+  const existing = backgroundMapsJobs.get(key);
+  if (existing) {
+    return existing.state;
+  }
+  return {
+    running: false,
+    phase: 'Idle',
+    zoneLabel: '',
+    currentOffice: '',
+    completedCount: 0,
+    totalCount: 0,
+    etaSeconds: 0,
+    screenshotDataUrl: '',
+    rows: loadSavedMapsOffices(accountEmail),
+    error: '',
+    updatedAt: Date.now(),
+  };
+}
+
+export function stopBackgroundMapsScrape(accountEmail?: string | null): BackgroundMapsJobState {
+  const key = getJobKey(accountEmail);
+  const entry = backgroundMapsJobs.get(key);
+  if (entry) {
+    entry.abortController?.abort();
+    entry.state.running = false;
+    entry.state.phase = 'Stopped';
+    entry.state.updatedAt = Date.now();
+    return entry.state;
+  }
+  return getBackgroundMapsScrapeStatus(accountEmail);
+}
+
+export function startBackgroundMapsScrape(params: {
+  roleQuery: string;
+  zoneId: KolkataZoneId;
+  accountEmail?: string;
+  maxPerZone?: number;
+}): BackgroundMapsJobState {
+  const key = getJobKey(params.accountEmail);
+  const prev = backgroundMapsJobs.get(key);
+  if (prev?.state.running) {
+    return prev.state;
+  }
+
+  const ctrl = new AbortController();
+  const initialRows = loadSavedMapsOffices(params.accountEmail);
+  const state: BackgroundMapsJobState = {
+    running: true,
+    phase: 'Starting Kolkata Hub Scraper...',
+    zoneLabel: params.zoneId === 'all' ? 'All Kolkata Zones' : params.zoneId,
+    currentOffice: 'Launching Chromium for Google Maps...',
+    completedCount: 0,
+    totalCount: (params.zoneId === 'all' ? 4 : 1) * (params.maxPerZone ?? 5),
+    etaSeconds: (params.zoneId === 'all' ? 4 : 1) * 25,
+    screenshotDataUrl: '',
+    rows: initialRows,
+    error: '',
+    updatedAt: Date.now(),
+  };
+
+  backgroundMapsJobs.set(key, { state, abortController: ctrl });
+
+  void runLiveKolkataMapsScrape({
+    roleQuery: params.roleQuery,
+    zoneId: params.zoneId,
+    accountEmail: params.accountEmail,
+    maxPerZone: params.maxPerZone,
+    signal: ctrl.signal,
+    onProgress: (info) => {
+      state.phase = info.phase;
+      state.zoneLabel = info.zoneLabel;
+      state.currentOffice = info.currentOffice;
+      state.completedCount = info.completedCount;
+      state.totalCount = info.totalCount;
+      state.etaSeconds = info.etaSeconds;
+      if (info.screenshotDataUrl) {
+        state.screenshotDataUrl = info.screenshotDataUrl;
+      }
+      state.updatedAt = Date.now();
+    },
+    onRow: (row) => {
+      state.rows = [row, ...state.rows.filter((r) => r.id !== row.id)];
+      state.updatedAt = Date.now();
+    },
+  })
+    .then(() => {
+      state.running = false;
+      state.updatedAt = Date.now();
+    })
+    .catch((err) => {
+      state.running = false;
+      state.error = err instanceof Error ? err.message : 'Google Maps scrape failed.';
+      state.phase = 'Error';
+      state.updatedAt = Date.now();
+    });
+
+  return state;
+}

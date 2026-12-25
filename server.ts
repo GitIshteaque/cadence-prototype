@@ -36,8 +36,11 @@ import { getScraperStatus } from './server/jobScraperService.ts';
 import {
   clearSavedMapsOffices,
   formatMapsOfficesCsv,
+  getBackgroundMapsScrapeStatus,
   loadSavedMapsOffices,
   runLiveKolkataMapsScrape,
+  startBackgroundMapsScrape,
+  stopBackgroundMapsScrape,
   type KolkataZoneId,
 } from './server/mapsLiveScraperService.ts';
 import {
@@ -1254,6 +1257,37 @@ export async function createCadenceApp() {
       res.status(mapped.status).json({ ok: false, error: mapped.message, code: mapped.code });
     }
   });
+
+  app.get(
+    '/api/maps/live-scrape/status',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      return getBackgroundMapsScrapeStatus(accountEmail);
+    })
+  );
+
+  app.post(
+    '/api/maps/live-scrape/start',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      const b = req.body ?? {};
+      const roleQuery = typeof b.role === 'string' && b.role.trim() ? b.role.trim() : 'IT BPO Corporate Office';
+      const rawZone = typeof b.zone === 'string' ? b.zone : 'all';
+      const zoneId: KolkataZoneId =
+        rawZone === 'sector_v' || rawZone === 'park_street' || rawZone === 'dalhousie' || rawZone === 'kasba'
+          ? rawZone
+          : 'all';
+      return startBackgroundMapsScrape({ roleQuery, zoneId, accountEmail });
+    })
+  );
+
+  app.post(
+    '/api/maps/live-scrape/stop',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      return stopBackgroundMapsScrape(accountEmail);
+    })
+  );
 
   app.get('/api/maps/live-scrape', async (req, res) => {
     const accountEmail = getRequestAccountEmail(req);

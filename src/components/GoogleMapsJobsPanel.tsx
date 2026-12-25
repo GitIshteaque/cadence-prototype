@@ -184,101 +184,122 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
       extractedAt: string;
     }>
   >([]);
-  const liveAbortRef = React.useRef<AbortController | null>(null);
+  const syncRowsToParent = React.useCallback(
+    (
+      rows: Array<{
+        id: string;
+        zoneId: string;
+        zoneLabel: string;
+        company: string;
+        address: string;
+        website: string;
+        phone: string;
+        hrEmail: string;
+        mapsUrl: string;
+        extractedAt: string;
+      }>
+    ) => {
+      if (rows.length === 0) return;
+      onSyncLiveRowsToLeads?.(
+        rows.map((r) => ({
+          title: `${roleQuery.trim() || 'Office Outreach'} — ${r.zoneLabel}`,
+          company: r.company,
+          location: r.address,
+          workMode: 'Onsite' as const,
+          compensation: 'Direct Office Outreach',
+          summary: `Verified via Google Maps (${r.zoneLabel}). Address: ${r.address}${r.website ? ` | Website: ${r.website}` : ''}`,
+          sourceUrl: r.website || r.mapsUrl,
+          mapUrl: r.mapsUrl,
+          requirements: ['Kolkata Verified Office', r.zoneLabel],
+          contactEmail: r.hrEmail,
+          contactPhone: r.phone,
+          contactName: r.hrEmail ? 'HR / Office Desk' : '',
+          sourcePortal: 'Google Maps',
+          postedAt: 'Live Maps',
+        }))
+      );
+    },
+    [onSyncLiveRowsToLeads, roleQuery]
+  );
+
+  const pollStatus = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/maps/live-scrape/status');
+      const json = await res.json().catch(() => null);
+      if (!json?.ok || !json.data) return;
+      const st = json.data;
+      setLiveScraping(Boolean(st.running));
+      if (st.phase && st.phase !== 'Idle') {
+        setLiveProgress({
+          phase: st.phase,
+          currentOffice: st.currentOffice || '',
+          completedCount: Number(st.completedCount) || 0,
+          totalCount: Number(st.totalCount) || 0,
+          etaSeconds: Number(st.etaSeconds) || 0,
+          screenshotDataUrl: st.screenshotDataUrl || '',
+        });
+      }
+      if (Array.isArray(st.rows)) {
+        setLiveRows(st.rows);
+        syncRowsToParent(st.rows);
+      }
+    } catch {
+      // ignore transient poll error
+    }
+  }, [syncRowsToParent]);
 
   useEffect(() => {
-    fetch('/api/maps/offices')
-      .then((r) => r.json())
-      .then((json) => {
-        if (json?.ok && Array.isArray(json.data)) {
-          setLiveRows(json.data);
-        }
-      })
-      .catch(() => undefined);
-  }, []);
+    void pollStatus();
+  }, [pollStatus]);
+
+  useEffect(() => {
+    if (!liveScraping) return;
+    const timer = window.setInterval(() => {
+      void pollStatus();
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [liveScraping, pollStatus]);
 
   async function handleStartLiveMapsScrape() {
     if (liveScraping) return;
-    const ctrl = new AbortController();
-    liveAbortRef.current = ctrl;
     setLiveScraping(true);
-    setLiveProgress({
-      phase: 'Starting Kolkata Hub Scraper...',
-      currentOffice: 'Launching headless Chromium for Google Maps...',
-      completedCount: 0,
-      totalCount: liveZone === 'all' ? 20 : 5,
-      etaSeconds: liveZone === 'all' ? 95 : 25,
-    });
-
     try {
-      const q = new URLSearchParams({
-        role: roleQuery.trim() || 'IT BPO Corporate Office',
-        zone: liveZone,
+      const res = await fetch('/api/maps/live-scrape/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role: roleQuery.trim() || 'IT BPO Corporate Office',
+          zone: liveZone,
+        }),
       });
-      const res = await fetch(`/api/maps/live-scrape?${q.toString()}`, { signal: ctrl.signal });
-      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split('\n\n');
-        buffer = parts.pop() || '';
-        for (const block of parts) {
-          const lines = block.split('\n');
-          const evLine = lines.find((l) => l.startsWith('event:'));
-          const dataLine = lines.find((l) => l.startsWith('data:'));
-          if (!evLine || !dataLine) continue;
-          const ev = evLine.replace(/^event:\s*/, '').trim();
-          const payload = JSON.parse(dataLine.replace(/^data:\s*/, ''));
-          if (ev === 'progress') {
-            setLiveProgress(payload);
-          } else if (ev === 'row') {
-            setLiveRows((prev) => {
-              const filtered = prev.filter((r) => r.id !== payload.id);
-              const next = [payload, ...filtered];
-              onSyncLiveRowsToLeads?.(
-                next.map((r) => ({
-                  title: `${roleQuery.trim() || 'Office Outreach'} — ${r.zoneLabel}`,
-                  company: r.company,
-                  location: r.address,
-                  workMode: 'Onsite' as const,
-                  compensation: 'Direct Office Outreach',
-                  summary: `Verified via Google Maps (${r.zoneLabel}). Address: ${r.address}${r.website ? ` | Website: ${r.website}` : ''}`,
-                  sourceUrl: r.website || r.mapsUrl,
-                  mapUrl: r.mapsUrl,
-                  requirements: ['Kolkata Verified Office', r.zoneLabel],
-                  contactEmail: r.hrEmail,
-                  contactPhone: r.phone,
-                  contactName: r.hrEmail ? 'HR / Office Desk' : '',
-                  sourcePortal: 'Google Maps',
-                  postedAt: 'Live Maps',
-                }))
-              );
-              return next;
-            });
-          }
-        }
+      const json = await res.json().catch(() => null);
+      if (json?.ok && json.data) {
+        const st = json.data;
+        setLiveProgress({
+          phase: st.phase,
+          currentOffice: st.currentOffice,
+          completedCount: st.completedCount,
+          totalCount: st.totalCount,
+          etaSeconds: st.etaSeconds,
+          screenshotDataUrl: st.screenshotDataUrl,
+        });
       }
     } catch {
-      // ignore abort
-    } finally {
       setLiveScraping(false);
-      liveAbortRef.current = null;
     }
   }
 
-  function handleStopLiveMapsScrape() {
-    liveAbortRef.current?.abort();
+  async function handleStopLiveMapsScrape() {
+    await fetch('/api/maps/live-scrape/stop', { method: 'POST' }).catch(() => undefined);
     setLiveScraping(false);
+    void pollStatus();
   }
 
   async function handleClearLiveRows() {
     await fetch('/api/maps/offices', { method: 'DELETE' }).catch(() => undefined);
     setLiveRows([]);
+    setLiveProgress(null);
+    onSyncLiveRowsToLeads?.([]);
   }
 
   const mapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();

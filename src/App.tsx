@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, type User } from 'firebase/auth';
 import {
   ArrowLeft,
   Home,
@@ -501,8 +501,17 @@ function ConsultancyWorkspace() {
       googleProvider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : 'Sign-in was interrupted.';
-      if (!msg.includes('popup-closed-by-user')) {
+      if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        setAuthError(
+          `Domain "${window.location.hostname}" is not authorized in Firebase Auth. Add "${window.location.hostname}" in Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (!msg.includes('popup-closed-by-user')) {
         setAuthError(msg);
       }
     } finally {

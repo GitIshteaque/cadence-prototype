@@ -386,8 +386,12 @@ export function getFreeLlmConfig(): FreeLlmConfig | null {
   }
 
   const host = parsed.hostname.toLowerCase();
-  // Block only cloud metadata hosts; allow localhost/127.0.0.1 for user's local Free LLM API runs
-  if (host === '169.254.169.254' || host === 'metadata.google.internal') {
+  // Block cloud metadata hosts; on Vercel cloud, localhost/127.0.0.1 is unreachable so skip it to allow OpenRouter/Gemini
+  if (
+    host === '169.254.169.254' ||
+    host === 'metadata.google.internal' ||
+    (process.env.VERCEL === '1' && (host === '127.0.0.1' || host === 'localhost'))
+  ) {
     return null;
   }
 

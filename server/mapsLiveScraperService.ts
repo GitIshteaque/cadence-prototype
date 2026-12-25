@@ -15,6 +15,7 @@ export interface KolkataZoneSpec {
   label: string;
   hubQuery: string;
   description: string;
+  subBlocks: string[];
 }
 
 export const KOLKATA_ZONES: KolkataZoneSpec[] = [
@@ -23,24 +24,47 @@ export const KOLKATA_ZONES: KolkataZoneSpec[] = [
     label: 'Salt Lake Sector V & New Town',
     hubQuery: 'Salt Lake Sector V New Town Kolkata',
     description: 'IT, BPO, SaaS & Support Hubs',
+    subBlocks: [
+      'Block EP & GP Salt Lake Sector V Kolkata',
+      'Block EN & BN Salt Lake Sector V Kolkata',
+      'College More Ring Road Salt Lake Sector V Kolkata',
+      'Webel More Salt Lake Sector V Kolkata',
+      'New Town Action Area 1 Kolkata',
+    ],
   },
   {
     id: 'park_street',
     label: 'Park Street & Camac Street',
     hubQuery: 'Park Street Camac Street Shakespeare Sarani Kolkata',
     description: 'Corporate & Consultancy Offices',
+    subBlocks: [
+      'Park Street Kolkata',
+      'Camac Street Kolkata',
+      'Shakespeare Sarani Kolkata',
+      'Russell Street Middleton Row Kolkata',
+    ],
   },
   {
     id: 'dalhousie',
     label: 'Dalhousie / BBD Bagh & Esplanade',
     hubQuery: 'Dalhousie BBD Bagh Esplanade Kolkata',
     description: 'Finance, Admin & Operations',
+    subBlocks: [
+      'BBD Bagh Dalhousie Square Kolkata',
+      'Strand Road Fairlie Place Kolkata',
+      'Esplanade Chowringhee Kolkata',
+    ],
   },
   {
     id: 'kasba',
     label: 'Kasba, Ballygunge & EM Bypass',
     hubQuery: 'Kasba Ballygunge EM Bypass Kolkata',
     description: 'Commercial & Service Hubs',
+    subBlocks: [
+      'Kasba Industrial Estate Kolkata',
+      'Acropolis Mall Ruby EM Bypass Kolkata',
+      'Ballygunge Circular Road Kolkata',
+    ],
   },
 ];
 
@@ -85,9 +109,36 @@ function saveMapsOffices(accountEmail: string | null | undefined, rows: LiveMaps
   }
 }
 
-export function clearSavedMapsOffices(accountEmail?: string | null): { cleared: boolean } {
+function getMapsBackupPath(accountEmail?: string | null): string {
+  return resolveUserSubPath(accountEmail, 'maps-offices.backup.json');
+}
+
+export function clearSavedMapsOffices(accountEmail?: string | null): { cleared: boolean; canUndo: boolean } {
+  const current = loadSavedMapsOffices(accountEmail);
+  if (current.length > 0) {
+    try {
+      fs.writeFileSync(getMapsBackupPath(accountEmail), JSON.stringify(current, null, 2), 'utf8');
+    } catch {
+      // ignore backup error
+    }
+  }
   saveMapsOffices(accountEmail, []);
-  return { cleared: true };
+  return { cleared: true, canUndo: current.length > 0 };
+}
+
+export function undoClearMapsOffices(accountEmail?: string | null): LiveMapsOfficeRow[] {
+  try {
+    const backupFile = getMapsBackupPath(accountEmail);
+    if (!fs.existsSync(backupFile)) return loadSavedMapsOffices(accountEmail);
+    const parsed = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      saveMapsOffices(accountEmail, parsed);
+      return parsed;
+    }
+  } catch {
+    // ignore restore error
+  }
+  return loadSavedMapsOffices(accountEmail);
 }
 
 export function deleteSavedMapsOffice(accountEmail: string | null | undefined, rowId: string): LiveMapsOfficeRow[] {
@@ -158,6 +209,8 @@ export async function runLiveKolkataMapsScrape(params: {
   accountEmail?: string;
   maxPerZone?: number;
   signal?: AbortSignal;
+  isPaused?: () => boolean;
+  onLog?: (entry: { time: string; text: string; tone: 'info' | 'ok' | 'warn' }) => void;
   onProgress: (info: {
     phase: string;
     zoneLabel: string;
@@ -174,8 +227,20 @@ export async function runLiveKolkataMapsScrape(params: {
     params.zoneId === 'all'
       ? KOLKATA_ZONES
       : KOLKATA_ZONES.filter((z) => z.id === params.zoneId);
-  const MAX_TOTAL_ROWS = 15;
+  const MAX_TOTAL_ROWS = 25;
   const MIN_TARGET_ROWS = 5;
+  const logStep = (text: string, tone: 'info' | 'ok' | 'warn' = 'info') => {
+    params.onLog?.({
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      text,
+      tone,
+    });
+  };
+  const waitIfPaused = async () => {
+    while (params.isPaused?.() && !params.signal?.aborted) {
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  };
   const cleanRole = (params.roleQuery || 'Customer Support Executive')
     .replace(/[^a-zA-Z0-9\s/-]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -258,15 +323,20 @@ export async function runLiveKolkataMapsScrape(params: {
       for (const zone of zones) {
         if (params.signal?.aborted || collected.length >= MAX_TOTAL_ROWS) break;
 
-        const query = `${kw} in ${zone.hubQuery}`;
-        params.onProgress({
-          phase: `Deep Scanning ${zone.label} (${kw})`,
-          zoneLabel: zone.label,
-          currentOffice: `Zooming into ${zone.label}...`,
-          completedCount: completed,
-          totalCount: totalEstimated,
-          etaSeconds: computeEta(completed, totalEstimated),
-        });
+        for (const subBlock of zone.subBlocks) {
+          if (params.signal?.aborted || collected.length >= MAX_TOTAL_ROWS) break;
+          await waitIfPaused();
+
+          const query = `${kw} in ${subBlock}`;
+          logStep(`Scanning ${zone.label} → ${subBlock} (${kw})`, 'info');
+          params.onProgress({
+            phase: `Block Scan: ${subBlock}`,
+            zoneLabel: zone.label,
+            currentOffice: `Zooming into ${subBlock}...`,
+            completedCount: completed,
+            totalCount: totalEstimated,
+            etaSeconds: computeEta(completed, totalEstimated),
+          });
 
         try {
           await page.goto(
@@ -300,6 +370,7 @@ export async function runLiveKolkataMapsScrape(params: {
 
           for (let i = 0; i < count; i++) {
             if (params.signal?.aborted || collected.length >= MAX_TOTAL_ROWS) break;
+            await waitIfPaused();
             const card = cards.nth(i);
             const ariaName = ((await card.getAttribute('aria-label').catch(() => '')) || '').trim();
             const href = ((await card.getAttribute('href').catch(() => '')) || '').trim();
@@ -403,8 +474,14 @@ export async function runLiveKolkataMapsScrape(params: {
 
           // Strict genuinity check: require an official website (either from Google Maps or verified domain crawl)
           // and reject low-rated unverified listings (< 3.0 stars with < 5 reviews)
-          if (!details.website) continue;
-          if (details.rating > 0 && details.rating < 3.0 && details.reviewCount < 5) continue;
+          if (!details.website) {
+            logStep(`Skipped ${ariaName} (no official website)`, 'warn');
+            continue;
+          }
+          if (details.rating > 0 && details.rating < 3.0 && details.reviewCount < 5) {
+            logStep(`Skipped ${ariaName} (low rating ${details.rating}★)`, 'warn');
+            continue;
+          }
 
           // Deduplicate by website domain as well
           let webHost = '';
@@ -454,12 +531,17 @@ export async function runLiveKolkataMapsScrape(params: {
           rowMap.set(row.id, row);
           collected.push(row);
           saveMapsOffices(cleanEmail, Array.from(rowMap.values()));
+          logStep(
+            `Verified ${ariaName} (${verificationBadge}) — ${phone || 'No phone'} · ${hrEmail || 'No HR email'}`,
+            'ok'
+          );
           params.onRow(row);
           completed += 1;
         }
       } catch {
-        // continue to next zone
+        // continue to next sub-block
       }
+        }
       }
     }
   } finally {
@@ -479,8 +561,15 @@ export async function runLiveKolkataMapsScrape(params: {
   return collected;
 }
 
+export interface MapsScrapeLogEntry {
+  time: string;
+  text: string;
+  tone: 'info' | 'ok' | 'warn';
+}
+
 export interface BackgroundMapsJobState {
   running: boolean;
+  paused: boolean;
   phase: string;
   zoneLabel: string;
   currentOffice: string;
@@ -489,6 +578,7 @@ export interface BackgroundMapsJobState {
   etaSeconds: number;
   screenshotDataUrl: string;
   rows: LiveMapsOfficeRow[];
+  logs: MapsScrapeLogEntry[];
   error: string;
   updatedAt: number;
 }
@@ -510,6 +600,7 @@ export function getBackgroundMapsScrapeStatus(accountEmail?: string | null): Bac
   }
   return {
     running: false,
+    paused: false,
     phase: 'Idle',
     zoneLabel: '',
     currentOffice: '',
@@ -518,9 +609,34 @@ export function getBackgroundMapsScrapeStatus(accountEmail?: string | null): Bac
     etaSeconds: 0,
     screenshotDataUrl: '',
     rows: loadSavedMapsOffices(accountEmail),
+    logs: [],
     error: '',
     updatedAt: Date.now(),
   };
+}
+
+export function pauseBackgroundMapsScrape(accountEmail?: string | null): BackgroundMapsJobState {
+  const key = getJobKey(accountEmail);
+  const entry = backgroundMapsJobs.get(key);
+  if (entry && entry.state.running) {
+    entry.state.paused = true;
+    entry.state.phase = 'Paused by user';
+    entry.state.updatedAt = Date.now();
+    return entry.state;
+  }
+  return getBackgroundMapsScrapeStatus(accountEmail);
+}
+
+export function resumeBackgroundMapsScrape(accountEmail?: string | null): BackgroundMapsJobState {
+  const key = getJobKey(accountEmail);
+  const entry = backgroundMapsJobs.get(key);
+  if (entry && entry.state.running) {
+    entry.state.paused = false;
+    entry.state.phase = 'Resuming scan...';
+    entry.state.updatedAt = Date.now();
+    return entry.state;
+  }
+  return getBackgroundMapsScrapeStatus(accountEmail);
 }
 
 export function stopBackgroundMapsScrape(accountEmail?: string | null): BackgroundMapsJobState {
@@ -529,6 +645,7 @@ export function stopBackgroundMapsScrape(accountEmail?: string | null): Backgrou
   if (entry) {
     entry.abortController?.abort();
     entry.state.running = false;
+    entry.state.paused = false;
     entry.state.phase = 'Stopped';
     entry.state.updatedAt = Date.now();
     return entry.state;
@@ -552,14 +669,16 @@ export function startBackgroundMapsScrape(params: {
   const initialRows = loadSavedMapsOffices(params.accountEmail);
   const state: BackgroundMapsJobState = {
     running: true,
-    phase: 'Starting Kolkata Hub Scraper...',
+    paused: false,
+    phase: 'Starting Block-by-Block Kolkata Scraper...',
     zoneLabel: params.zoneId === 'all' ? 'All Kolkata Zones' : params.zoneId,
     currentOffice: 'Launching Chromium for Google Maps...',
     completedCount: 0,
-    totalCount: 15,
-    etaSeconds: 45,
+    totalCount: 25,
+    etaSeconds: 60,
     screenshotDataUrl: '',
     rows: initialRows,
+    logs: [],
     error: '',
     updatedAt: Date.now(),
   };
@@ -572,8 +691,15 @@ export function startBackgroundMapsScrape(params: {
     accountEmail: params.accountEmail,
     maxPerZone: params.maxPerZone,
     signal: ctrl.signal,
+    isPaused: () => state.paused,
+    onLog: (entry) => {
+      state.logs = [entry, ...state.logs].slice(0, 40);
+      state.updatedAt = Date.now();
+    },
     onProgress: (info) => {
-      state.phase = info.phase;
+      if (!state.paused) {
+        state.phase = info.phase;
+      }
       state.zoneLabel = info.zoneLabel;
       state.currentOffice = info.currentOffice;
       state.completedCount = info.completedCount;
@@ -591,14 +717,48 @@ export function startBackgroundMapsScrape(params: {
   })
     .then(() => {
       state.running = false;
+      state.paused = false;
       state.updatedAt = Date.now();
     })
     .catch((err) => {
       state.running = false;
+      state.paused = false;
       state.error = err instanceof Error ? err.message : 'Google Maps scrape failed.';
       state.phase = 'Error';
       state.updatedAt = Date.now();
     });
 
   return state;
+}
+
+export function generateCallPrepScript(params: {
+  candidateName: string;
+  candidateHeadline: string;
+  skills: string[];
+  company: string;
+  roleTitle: string;
+  zoneOrAddress: string;
+}): {
+  callIntro: string;
+  directAsk: string;
+  emailIntro: string;
+} {
+  const name = (params.candidateName || 'Candidate').trim();
+  const headline = (params.candidateHeadline || 'Customer Support & Operations Fresher').trim();
+  const topSkills = params.skills.filter(Boolean).slice(0, 3).join(', ') || 'Customer Support, CRM, and Communication';
+  const company = (params.company || 'your organization').trim();
+  const role = (params.roleTitle || 'entry-level support or operations').trim();
+  const loc = (params.zoneOrAddress || 'Kolkata').trim();
+
+  const callIntro =
+    `Good morning/afternoon. My name is ${name}. I am a ${headline} based in Kolkata with hands-on skills in ${topSkills}. ` +
+    `I am reaching out regarding entry-level ${role} openings at ${company} (${loc}).`;
+
+  const directAsk =
+    `I have my updated CV ready to share right now. Please share the direct HR email address or let me know the walk-in / interview schedule so I can submit my profile today.`;
+
+  const emailIntro =
+    `Dear ${company} Hiring Team, I am ${name} (${headline} · ${topSkills}). I am writing to share my CV for ${role} opportunities at your ${loc} office and am available for an immediate interview.`;
+
+  return { callIntro, directAsk, emailIntro };
 }

@@ -1,30 +1,60 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   ExternalLink,
   Eye,
   FileText,
   Flag,
   Loader2,
   Mail,
+  MapPin,
+  Phone,
   Play,
   Plus,
+  RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import type { AutoApplyLogEntry, AutoApplyPhase, JobRunOutcome } from '../hooks/useAutoApplyEngine';
 import { pipelineApi, type MasterRunReport, type MasterRunReportJobItem } from '../lib/pipelineApi';
-import type { FlaggedJobItem, FollowUpRecord, JobApplication } from '../types/cadence';
+import type { CandidateProfile, FlaggedJobItem, FollowUpRecord, JobApplication } from '../types/cadence';
+
+interface MapsOfficeLead {
+  id: string;
+  zoneId: string;
+  zoneLabel: string;
+  company: string;
+  address: string;
+  website: string;
+  phone: string;
+  hrEmail: string;
+  rating?: number;
+  reviewCount?: number;
+  genuinityScore?: number;
+  verificationBadge?: string;
+  mapsUrl: string;
+  extractedAt: string;
+}
+
+interface CallPrepScript {
+  callIntro: string;
+  directAsk: string;
+  emailIntro: string;
+}
 
 interface ApplyQueueViewProps {
   jobs: JobApplication[];
   queuedJobIds: string[];
   followUpRecords: Record<string, FollowUpRecord>;
+  profile?: CandidateProfile;
   profileReady: boolean;
   isAutoApplying: boolean;
   activeJobId: string | null;
@@ -88,6 +118,7 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
   jobs,
   queuedJobIds,
   followUpRecords,
+  profile,
   profileReady,
   isAutoApplying,
   activeJobId,
@@ -180,6 +211,151 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
       ),
     [queuedJobs, activeJobId, queuedRunIds]
   );
+
+  const [queueTab, setQueueTab] = useState<'portal' | 'maps_manual'>('portal');
+  const [mapsRows, setMapsRows] = useState<MapsOfficeLead[]>([]);
+  const [mapsLoading, setMapsLoading] = useState(false);
+  const [mapsError, setMapsError] = useState<string | null>(null);
+  const [mapsSearchFilter, setMapsSearchFilter] = useState('');
+  const [callStatusByRowId, setCallStatusByRowId] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('cadence_maps_call_statuses_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [callPrepByRowId, setCallPrepByRowId] = useState<Record<string, CallPrepScript>>({});
+  const [prepLoadingId, setPrepLoadingId] = useState<string | null>(null);
+  const [emailSendingId, setEmailSendingId] = useState<string | null>(null);
+  const [emailSentIds, setEmailSentIds] = useState<Record<string, boolean>>({});
+  const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
+
+  const loadMapsOffices = async () => {
+    setMapsLoading(true);
+    setMapsError(null);
+    try {
+      const res = await fetch('/api/maps/offices');
+      const json = await res.json();
+      if (json?.ok && Array.isArray(json.data)) {
+        setMapsRows(json.data);
+      } else {
+        setMapsError(json?.error || 'Could not load saved Google Maps offices.');
+      }
+    } catch (err: any) {
+      setMapsError(err?.message || 'Network error loading Google Maps offices.');
+    } finally {
+      setMapsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadMapsOffices();
+  }, []);
+
+  useEffect(() => {
+    if (queueTab === 'maps_manual') {
+      void loadMapsOffices();
+    }
+  }, [queueTab]);
+
+  const updateCallStatus = (rowId: string, status: string) => {
+    setCallStatusByRowId((prev) => {
+      const next = { ...prev, [rowId]: status };
+      try {
+        localStorage.setItem('cadence_maps_call_statuses_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const requestCallPrep = async (row: MapsOfficeLead): Promise<CallPrepScript | null> => {
+    if (callPrepByRowId[row.id]) return callPrepByRowId[row.id];
+    setPrepLoadingId(row.id);
+    setMapsError(null);
+    try {
+      const res = await fetch('/api/maps/call-prep', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidateName: profile?.fullName || 'Candidate',
+          candidateHeadline: profile?.headline || 'Customer Support & Operations Executive',
+          skills: Array.isArray(profile?.skills) ? profile.skills : [],
+          company: row.company,
+          roleTitle: profile?.headline || 'Customer Support Executive',
+          zoneOrAddress: row.zoneLabel || row.address,
+        }),
+      });
+      const json = await res.json();
+      if (json?.ok && json.data) {
+        setCallPrepByRowId((prev) => ({ ...prev, [row.id]: json.data }));
+        return json.data as CallPrepScript;
+      }
+      setMapsError(json?.error || 'Failed to generate Call Prep script.');
+      return null;
+    } catch (err: any) {
+      setMapsError(err?.message || 'Failed to generate Call Prep script.');
+      return null;
+    } finally {
+      setPrepLoadingId(null);
+    }
+  };
+
+  const handleSendMapsIntroEmail = async (row: MapsOfficeLead) => {
+    if (!row.hrEmail || emailSendingId) return;
+    setEmailSendingId(row.id);
+    setMapsError(null);
+    try {
+      const prep = await requestCallPrep(row);
+      const customMessage =
+        prep?.emailIntro ||
+        `Hello ${row.company} Hiring Team,\n\nI am ${profile?.fullName || 'a candidate'} (${profile?.headline || 'Customer Support Executive'}). I am reaching out regarding relevant openings at your ${row.zoneLabel || 'Kolkata'} office and have attached my resume for your review.\n\nBest regards,\n${profile?.fullName || 'Candidate'}${profile?.phone ? `\n${profile.phone}` : ''}`;
+
+      await pipelineApi.sendFollowUpEmail({
+        to: row.hrEmail,
+        replyTo: profile?.email || undefined,
+        subject: `Application Inquiry — ${profile?.headline || 'Customer Support Executive'} at ${row.company}`,
+        customMessage,
+        candidateName: profile?.fullName || 'Candidate',
+        candidateHeadline: profile?.headline || undefined,
+        candidatePhone: profile?.phone || undefined,
+        jobTitle: profile?.headline || 'Customer Support Executive',
+        company: row.company,
+      });
+
+      setEmailSentIds((prev) => ({ ...prev, [row.id]: true }));
+      updateCallStatus(row.id, 'Email Sent');
+    } catch (err: any) {
+      setMapsError(err?.message || `Failed to send email to ${row.hrEmail}`);
+    } finally {
+      setEmailSendingId(null);
+    }
+  };
+
+  const handleCopyScript = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedFieldId(key);
+      setTimeout(() => setCopiedFieldId((curr) => (curr === key ? null : curr)), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const filteredMapsRows = useMemo(() => {
+    const q = mapsSearchFilter.trim().toLowerCase();
+    if (!q) return mapsRows;
+    return mapsRows.filter(
+      (r) =>
+        r.company.toLowerCase().includes(q) ||
+        r.zoneLabel.toLowerCase().includes(q) ||
+        r.address.toLowerCase().includes(q) ||
+        (r.phone || '').toLowerCase().includes(q) ||
+        (r.hrEmail || '').toLowerCase().includes(q)
+    );
+  }, [mapsRows, mapsSearchFilter]);
 
   const hasAnythingToClear =
     queuedJobs.length > 0 ||
@@ -279,6 +455,294 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
         </div>
       </div>
 
+      {/* Sub-navigation: Portal Auto-Apply vs Manual Call & Email (Google Maps) */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#E4E4E7] pb-3">
+        <button
+          type="button"
+          onClick={() => setQueueTab('portal')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md transition-colors ${
+            queueTab === 'portal'
+              ? 'bg-[#0F172A] text-white'
+              : 'bg-white text-[#52525B] border border-[#E4E4E7] hover:text-[#18181B]'
+          }`}
+        >
+          <Play className="w-3.5 h-3.5" />
+          Portal Auto-Apply ({queuedJobs.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setQueueTab('maps_manual')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-md transition-colors ${
+            queueTab === 'maps_manual'
+              ? 'bg-[#0F172A] text-white'
+              : 'bg-white text-[#52525B] border border-[#E4E4E7] hover:text-[#18181B]'
+          }`}
+        >
+          <Phone className="w-3.5 h-3.5" />
+          Manual Call &amp; Email — Google Maps ({mapsRows.length})
+        </button>
+      </div>
+
+      {queueTab === 'maps_manual' ? (
+        <div className="space-y-4">
+          <div className="bg-white border border-[#E4E4E7] rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-[#18181B]">
+                Google Maps Manual Outreach (Separate from Portal Auto-Apply)
+              </div>
+              <p className="text-xs text-[#52525B]">
+                Direct phone calling, WhatsApp, intro emails, and CV-tailored statement-based Call Prep scripts for verified Kolkata offices.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={mapsSearchFilter}
+                  onChange={(e) => setMapsSearchFilter(e.target.value)}
+                  placeholder="Filter company, zone, phone..."
+                  className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#E4E4E7] rounded-md text-[#18181B] w-56"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadMapsOffices()}
+                disabled={mapsLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA] disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${mapsLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {mapsError && (
+            <div className="bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] rounded-lg px-4 py-2.5 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{mapsError}</span>
+            </div>
+          )}
+
+          {filteredMapsRows.length === 0 ? (
+            <div className="bg-white border border-[#E4E4E7] rounded-lg p-8 text-center space-y-2">
+              <MapPin className="w-6 h-6 text-[#71717A] mx-auto" />
+              <div className="text-sm font-medium text-[#18181B]">No Google Maps offices queued yet</div>
+              <p className="text-xs text-[#52525B]">
+                Run the Live Kolkata Hub Scraper under Find Jobs → Google Maps to populate verified offices here.
+              </p>
+              <button
+                type="button"
+                onClick={onGoDiscover}
+                className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0F172A] rounded-md hover:bg-[#1E293B]"
+              >
+                Go to Find Jobs
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredMapsRows.map((row) => {
+                const prep = callPrepByRowId[row.id];
+                const currentStatus = callStatusByRowId[row.id] || 'Ready to Call';
+                const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
+                const waNumber = cleanDigits.startsWith('+')
+                  ? cleanDigits.slice(1)
+                  : cleanDigits.length === 10
+                  ? `91${cleanDigits}`
+                  : cleanDigits;
+
+                return (
+                  <div
+                    key={row.id}
+                    className="bg-white border border-[#E4E4E7] rounded-lg p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold text-[#18181B]">{row.company}</h3>
+                          <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-[#F4F4F5] text-[#52525B]">
+                            {row.zoneLabel}
+                          </span>
+                          {row.verificationBadge && (
+                            <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-[#ECFDF5] text-[#15803D]">
+                              {row.verificationBadge}
+                            </span>
+                          )}
+                          {typeof row.rating === 'number' && (
+                            <span className="text-[11px] text-[#71717A] font-mono">
+                              ★ {row.rating.toFixed(1)} ({row.reviewCount ?? 0})
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#52525B]">{row.address}</p>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-[#71717A]">
+                          {row.phone && <span className="font-mono text-[#18181B]">{row.phone}</span>}
+                          {row.hrEmail && <span className="font-mono text-[#0F172A]">{row.hrEmail}</span>}
+                          {row.website && (
+                            <a
+                              href={row.website.startsWith('http') ? row.website : `https://${row.website}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[#0284C7] hover:underline"
+                            >
+                              Website <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                          {row.mapsUrl && (
+                            <a
+                              href={row.mapsUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[#52525B] hover:underline"
+                            >
+                              Maps <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <select
+                          value={currentStatus}
+                          onChange={(e) => updateCallStatus(row.id, e.target.value)}
+                          className="px-2.5 py-1.5 text-xs bg-white border border-[#E4E4E7] rounded-md text-[#18181B]"
+                        >
+                          <option value="Ready to Call">Ready to Call</option>
+                          <option value="Called — No Answer">Called — No Answer</option>
+                          <option value="Called — Follow Up">Called — Follow Up</option>
+                          <option value="Email Sent">Email Sent</option>
+                          <option value="Interview Scheduled">Interview Scheduled</option>
+                          <option value="Not Interested">Not Interested</option>
+                        </select>
+
+                        {row.phone && (
+                          <a
+                            href={`tel:${cleanDigits}`}
+                            onClick={() => updateCallStatus(row.id, 'Called — Follow Up')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#15803D] hover:bg-[#166534] rounded-md"
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                            Call
+                          </a>
+                        )}
+
+                        {waNumber && (
+                          <a
+                            href={`https://wa.me/${waNumber}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#15803D] bg-[#ECFDF5] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded-md"
+                          >
+                            WhatsApp
+                          </a>
+                        )}
+
+                        {row.hrEmail && (
+                          <button
+                            type="button"
+                            disabled={emailSendingId === row.id}
+                            onClick={() => void handleSendMapsIntroEmail(row)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0284C7] hover:bg-[#0369A1] rounded-md disabled:opacity-50"
+                          >
+                            {emailSendingId === row.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Mail className="w-3.5 h-3.5" />
+                            )}
+                            {emailSentIds[row.id] ? 'Intro Email Sent' : 'Send Intro Email'}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={prepLoadingId === row.id}
+                          onClick={() => void requestCallPrep(row)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white border border-[#E4E4E7] hover:bg-[#F8F9FA] rounded-md disabled:opacity-50"
+                        >
+                          {prepLoadingId === row.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5 text-[#7C3AED]" />
+                          )}
+                          {prep ? 'Call Prep Ready' : 'Create Call Prep'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {prep && (
+                      <div className="border-t border-[#E4E4E7] pt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#334155]">
+                              1. Call Intro (Statement)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyScript(`${row.id}-intro`, prep.callIntro)}
+                              className="inline-flex items-center gap-1 text-[11px] text-[#52525B] hover:text-[#18181B]"
+                            >
+                              {copiedFieldId === `${row.id}-intro` ? (
+                                <Check className="w-3 h-3 text-[#15803D]" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              Copy
+                            </button>
+                          </div>
+                          <p className="text-xs text-[#18181B] leading-relaxed">{prep.callIntro}</p>
+                        </div>
+
+                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#334155]">
+                              2. Direct Ask (From CV)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyScript(`${row.id}-ask`, prep.directAsk)}
+                              className="inline-flex items-center gap-1 text-[11px] text-[#52525B] hover:text-[#18181B]"
+                            >
+                              {copiedFieldId === `${row.id}-ask` ? (
+                                <Check className="w-3 h-3 text-[#15803D]" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              Copy
+                            </button>
+                          </div>
+                          <p className="text-xs text-[#18181B] leading-relaxed">{prep.directAsk}</p>
+                        </div>
+
+                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#334155]">
+                              3. Email Intro
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyScript(`${row.id}-email`, prep.emailIntro)}
+                              className="inline-flex items-center gap-1 text-[11px] text-[#52525B] hover:text-[#18181B]"
+                            >
+                              {copiedFieldId === `${row.id}-email` ? (
+                                <Check className="w-3 h-3 text-[#15803D]" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              Copy
+                            </button>
+                          </div>
+                          <p className="text-xs text-[#18181B] leading-relaxed whitespace-pre-line">{prep.emailIntro}</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
       {/* Gentle CV readiness prompt */}
       {!profileReady && (
         <div className="bg-white border border-[#B45309]/30 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
@@ -842,6 +1306,8 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
             ))}
           </div>
         </section>
+      )}
+        </>
       )}
     </div>
   );

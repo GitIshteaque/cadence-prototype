@@ -22,9 +22,12 @@ import {
   Maximize2,
   Minimize2,
   Navigation,
+  Pause,
   Phone,
   Play,
   RefreshCw,
+  RotateCcw,
+  ScrollText,
   Square,
   Trash2,
   X,
@@ -164,7 +167,13 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
   // Live Kolkata Hub Google Maps Scraper + Excel Grid state
   const [liveZone, setLiveZone] = useState<'all' | 'sector_v' | 'park_street' | 'dalhousie' | 'kasba'>('all');
   const [liveScraping, setLiveScraping] = useState(false);
+  const [livePaused, setLivePaused] = useState(false);
+  const [canUndoClear, setCanUndoClear] = useState(false);
   const [expandPreview, setExpandPreview] = useState(false);
+  const [liveLogs, setLiveLogs] = useState<Array<{ time: string; text: string; tone: 'info' | 'ok' | 'warn' }>>([]);
+  const [zoneHeaderFilter, setZoneHeaderFilter] = useState<string>('all');
+  const [companyHeaderFilter, setCompanyHeaderFilter] = useState<string>('');
+  const [verifiedHeaderFilter, setVerifiedHeaderFilter] = useState<'all' | 'email' | 'phone' | 'both'>('all');
   const [liveProgress, setLiveProgress] = useState<{
     phase: string;
     currentOffice: string;
@@ -236,6 +245,10 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
       if (!json?.ok || !json.data) return;
       const st = json.data;
       setLiveScraping(Boolean(st.running));
+      setLivePaused(Boolean(st.paused));
+      if (Array.isArray(st.logs)) {
+        setLiveLogs(st.logs);
+      }
       if (st.phase && st.phase !== 'Idle') {
         setLiveProgress({
           phase: st.phase,
@@ -299,15 +312,52 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
   async function handleStopLiveMapsScrape() {
     await fetch('/api/maps/live-scrape/stop', { method: 'POST' }).catch(() => undefined);
     setLiveScraping(false);
+    setLivePaused(false);
+    void pollStatus();
+  }
+
+  async function handleTogglePauseMapsScrape() {
+    const endpoint = livePaused ? '/api/maps/live-scrape/resume' : '/api/maps/live-scrape/pause';
+    await fetch(endpoint, { method: 'POST' }).catch(() => undefined);
+    setLivePaused((p) => !p);
     void pollStatus();
   }
 
   async function handleClearLiveRows() {
-    await fetch('/api/maps/offices', { method: 'DELETE' }).catch(() => undefined);
+    const res = await fetch('/api/maps/offices', { method: 'DELETE' }).catch(() => null);
+    const json = await res?.json().catch(() => null);
+    setCanUndoClear(Boolean(json?.data?.canUndo || liveRows.length > 0));
     setLiveRows([]);
     setLiveProgress(null);
     onSyncLiveRowsToLeads?.([]);
   }
+
+  async function handleUndoClearRows() {
+    const res = await fetch('/api/maps/offices/undo', { method: 'POST' }).catch(() => null);
+    const json = await res?.json().catch(() => null);
+    if (json?.ok && Array.isArray(json.data)) {
+      setLiveRows(json.data);
+      syncRowsToParent(json.data);
+      setCanUndoClear(false);
+    }
+  }
+
+  const filteredLiveRows = useMemo(() => {
+    const compNeedle = companyHeaderFilter.trim().toLowerCase();
+    return liveRows.filter((r) => {
+      if (zoneHeaderFilter !== 'all' && r.zoneLabel !== zoneHeaderFilter) return false;
+      if (compNeedle && !r.company.toLowerCase().includes(compNeedle)) return false;
+      if (verifiedHeaderFilter === 'email' && !r.hrEmail) return false;
+      if (verifiedHeaderFilter === 'phone' && !r.phone) return false;
+      if (verifiedHeaderFilter === 'both' && (!r.hrEmail || !r.phone)) return false;
+      return true;
+    });
+  }, [liveRows, zoneHeaderFilter, companyHeaderFilter, verifiedHeaderFilter]);
+
+  const distinctLiveZones = useMemo(
+    () => Array.from(new Set(liveRows.map((r) => r.zoneLabel).filter(Boolean))),
+    [liveRows]
+  );
 
   async function handleDeleteLiveRow(rowId: string) {
     setLiveRows((prev) => {
@@ -461,14 +511,24 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
             </select>
 
             {liveScraping ? (
-              <button
-                type="button"
-                onClick={handleStopLiveMapsScrape}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-md"
-              >
-                <Square className="w-3.5 h-3.5" />
-                Stop Scrape
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleTogglePauseMapsScrape()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-[#FEF3C7] border border-[#F59E0B]/40 hover:bg-[#FDE68A] rounded-md"
+                >
+                  {livePaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                  {livePaused ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleStopLiveMapsScrape()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-md"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  Stop Scrape
+                </button>
+              </>
             ) : (
               <button
                 type="button"
@@ -477,6 +537,17 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
               >
                 <Play className="w-3.5 h-3.5" />
                 Start Live Hub Scrape
+              </button>
+            )}
+
+            {canUndoClear && (
+              <button
+                type="button"
+                onClick={() => void handleUndoClearRows()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F172A] bg-[#F1F5F9] border border-[#E4E4E7] rounded-md hover:bg-[#E2E8F0]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Undo All
               </button>
             )}
 
@@ -496,51 +567,106 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-[#71717A] border border-[#E4E4E7] rounded-md hover:text-[#B91C1C]"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Clear
+                  Clear All
                 </button>
               </>
             )}
           </div>
         </div>
 
-        {liveProgress && (
-          <div className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-[#18181B]">{liveProgress.phase}</span>
-              <span className="font-mono text-[#52525B]">
-                {liveProgress.completedCount}/{liveProgress.totalCount} offices · ETA ~{liveProgress.etaSeconds}s
-              </span>
-            </div>
-            <div className="text-[#52525B] truncate">Inspecting: {liveProgress.currentOffice}</div>
-            {liveProgress.screenshotDataUrl && (
-              <div className="border border-[#E4E4E7] rounded overflow-hidden bg-black relative">
-                <button
-                  type="button"
-                  onClick={() => setExpandPreview((v) => !v)}
-                  className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-black/75 text-white border border-white/20 rounded hover:bg-black"
-                >
-                  {expandPreview ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                  {expandPreview ? 'Compact View' : 'Maximize Screen'}
-                </button>
-                <img
-                  src={liveProgress.screenshotDataUrl}
-                  alt="Live Chromium Google Maps View"
-                  className={`w-full object-contain transition-all ${expandPreview ? 'h-[620px]' : 'h-[400px]'}`}
-                />
+        {(liveProgress || liveLogs.length > 0) && (
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-3">
+            {liveProgress ? (
+              <div className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-[#18181B]">{liveProgress.phase}</span>
+                  <span className="font-mono text-[#52525B]">
+                    {liveProgress.completedCount}/{liveProgress.totalCount} offices · ETA ~{liveProgress.etaSeconds}s
+                  </span>
+                </div>
+                <div className="text-[#52525B] truncate">Inspecting: {liveProgress.currentOffice}</div>
+                {liveProgress.screenshotDataUrl && (
+                  <div className="border border-[#E4E4E7] rounded overflow-hidden bg-black relative">
+                    <button
+                      type="button"
+                      onClick={() => setExpandPreview((v) => !v)}
+                      className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-black/75 text-white border border-white/20 rounded hover:bg-black"
+                    >
+                      {expandPreview ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                      {expandPreview ? 'Compact View' : 'Maximize Screen'}
+                    </button>
+                    <img
+                      src={liveProgress.screenshotDataUrl}
+                      alt="Live Chromium Google Maps View"
+                      className={`w-full object-contain transition-all ${expandPreview ? 'h-[620px]' : 'h-[400px]'}`}
+                    />
+                  </div>
+                )}
               </div>
-            )}
+            ) : <div />}
+
+            <aside className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-2 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-[#18181B] border-b border-[#E4E4E7] pb-1.5">
+                <ScrollText className="w-3.5 h-3.5" />
+                Live Research Logs
+              </div>
+              {liveLogs.length === 0 ? (
+                <p className="text-[#71717A]">Block-by-block scan logs will stream here.</p>
+              ) : (
+                <ul className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+                  {liveLogs.map((lg, i) => (
+                    <li key={`${lg.time}-${i}`} className="border-l-2 border-[#E4E4E7] pl-2 py-0.5">
+                      <div className="text-[10px] font-mono text-[#71717A]">{lg.time}</div>
+                      <div className={lg.tone === 'ok' ? 'text-[#15803D] font-medium' : lg.tone === 'warn' ? 'text-[#B45309]' : 'text-[#18181B]'}>
+                        {lg.text}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </aside>
           </div>
         )}
 
         {liveRows.length > 0 && (
-          <div className="border border-[#E4E4E7] rounded-md overflow-x-auto max-h-[380px] overflow-y-auto">
+          <div className="border border-[#E4E4E7] rounded-md overflow-x-auto max-h-[420px] overflow-y-auto">
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 bg-[#F8F9FA] z-10">
                 <tr className="border-b border-[#E4E4E7] text-left text-[#52525B]">
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7] w-9">#</th>
-                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Zone</th>
-                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Company</th>
-                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Verified</th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">
+                    <select
+                      value={zoneHeaderFilter}
+                      onChange={(e) => setZoneHeaderFilter(e.target.value)}
+                      className="w-full bg-transparent font-semibold text-xs focus:outline-none"
+                    >
+                      <option value="all">Zone (All)</option>
+                      {distinctLiveZones.map((z) => (
+                        <option key={z} value={z}>{z}</option>
+                      ))}
+                    </select>
+                  </th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">
+                    <input
+                      type="text"
+                      value={companyHeaderFilter}
+                      onChange={(e) => setCompanyHeaderFilter(e.target.value)}
+                      placeholder="Filter Company..."
+                      className="w-full bg-white/80 px-1.5 py-0.5 rounded border border-[#E4E4E7] font-normal text-[11px]"
+                    />
+                  </th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">
+                    <select
+                      value={verifiedHeaderFilter}
+                      onChange={(e) => setVerifiedHeaderFilter(e.target.value as typeof verifiedHeaderFilter)}
+                      className="w-full bg-transparent font-semibold text-xs focus:outline-none"
+                    >
+                      <option value="all">Verified (All)</option>
+                      <option value="email">Has HR Email</option>
+                      <option value="phone">Has Phone</option>
+                      <option value="both">Email + Phone</option>
+                    </select>
+                  </th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Address</th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Website</th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Phone</th>
@@ -549,7 +675,7 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {liveRows.map((row, idx) => (
+                {filteredLiveRows.map((row, idx) => (
                   <tr key={row.id} className="border-b border-[#E4E4E7] hover:bg-[#F8F9FA]/70">
                     <td className="px-2.5 py-1.5 font-mono text-[#71717A] border-r border-[#E4E4E7]">{idx + 1}</td>
                     <td className="px-2.5 py-1.5 text-[#52525B] border-r border-[#E4E4E7] whitespace-nowrap">{row.zoneLabel}</td>

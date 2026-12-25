@@ -1764,6 +1764,7 @@ function ConsultancyWorkspace() {
                   jobs={jobs}
                   queuedJobIds={queuedJobIds}
                   followUpRecords={followUpRecords}
+                  profile={profile}
                   profileReady={profileReady}
                   isAutoApplying={autoApply.isRunning}
                   activeJobId={autoApply.activeJob?.id || null}

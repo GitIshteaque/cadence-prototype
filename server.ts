@@ -37,11 +37,15 @@ import {
   clearSavedMapsOffices,
   deleteSavedMapsOffice,
   formatMapsOfficesCsv,
+  generateCallPrepScript,
   getBackgroundMapsScrapeStatus,
   loadSavedMapsOffices,
+  pauseBackgroundMapsScrape,
+  resumeBackgroundMapsScrape,
   runLiveKolkataMapsScrape,
   startBackgroundMapsScrape,
   stopBackgroundMapsScrape,
+  undoClearMapsOffices,
   type KolkataZoneId,
 } from './server/mapsLiveScraperService.ts';
 import {
@@ -1296,6 +1300,45 @@ export async function createCadenceApp() {
     wrapStage(async (req) => {
       const accountEmail = getRequestAccountEmail(req);
       return stopBackgroundMapsScrape(accountEmail);
+    })
+  );
+
+  app.post(
+    '/api/maps/live-scrape/pause',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      return pauseBackgroundMapsScrape(accountEmail);
+    })
+  );
+
+  app.post(
+    '/api/maps/live-scrape/resume',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      return resumeBackgroundMapsScrape(accountEmail);
+    })
+  );
+
+  app.post(
+    '/api/maps/offices/undo',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      return undoClearMapsOffices(accountEmail);
+    })
+  );
+
+  app.post(
+    '/api/maps/call-prep',
+    wrapStage(async (req) => {
+      const b = req.body ?? {};
+      return generateCallPrepScript({
+        candidateName: String(b.candidateName || ''),
+        candidateHeadline: String(b.candidateHeadline || ''),
+        skills: Array.isArray(b.skills) ? b.skills.map(String) : [],
+        company: String(b.company || ''),
+        roleTitle: String(b.roleTitle || ''),
+        zoneOrAddress: String(b.zoneOrAddress || ''),
+      });
     })
   );
 

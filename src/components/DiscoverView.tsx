@@ -187,6 +187,8 @@ export function DiscoverView({
 
   const [portals, setPortals] = useState<PortalSessionStatus[]>([]);
   const [portalsLoaded, setPortalsLoaded] = useState(false);
+  const [refreshingPortals, setRefreshingPortals] = useState(false);
+  const [localMapsLeads, setLocalMapsLeads] = useState<DiscoveredJobLead[]>(() => persisted?.mapsLeads || []);
   const [searchedAltRoles, setSearchedAltRoles] = useState<string[]>([]);
 
   // URL & Paste intake state
@@ -286,10 +288,24 @@ export function DiscoverView({
     return set;
   }, [jobs, queuedIdSet]);
 
+  async function handleManualRefreshPortals() {
+    setRefreshingPortals(true);
+    try {
+      const list = await pipelineApi.getAgentPortals();
+      setPortals(list);
+      setPortalsLoaded(true);
+    } catch {
+      setSearchError('Could not refresh portal sessions. Check that the server is running.');
+    } finally {
+      setRefreshingPortals(false);
+    }
+  }
+
   const mapsVisibleLeads = useMemo(() => {
     const dismissed = new Set((persisted?.dismissedKeys || []).map((k) => k.toLowerCase()));
-    return (persisted?.mapsLeads || []).filter((lead) => !dismissed.has(getLeadKey(lead.company, lead.title)));
-  }, [persisted?.mapsLeads, persisted?.dismissedKeys]);
+    const source = localMapsLeads.length > 0 ? localMapsLeads : (persisted?.mapsLeads || []);
+    return source.filter((lead) => !dismissed.has(getLeadKey(lead.company, lead.title)));
+  }, [localMapsLeads, persisted?.mapsLeads, persisted?.dismissedKeys]);
 
   const baseVisibleLeads = useMemo(() => {
     const dismissed = new Set((persisted?.dismissedKeys || []).map((k) => k.toLowerCase()));
@@ -491,6 +507,7 @@ export function DiscoverView({
         excludeKeys: buildExcludeKeys(nextPage > 1),
       });
 
+      setLocalMapsLeads(data.leads);
       const nextSaved: SavedDiscoveryState = {
         ...persisted,
         roleQuery: query,
@@ -596,6 +613,7 @@ export function DiscoverView({
   async function handleDismissLead(lead: DiscoveredJobLead) {
     const key = getLeadKey(lead.company, lead.title);
     const nextDismissed = Array.from(new Set([...(persisted?.dismissedKeys || []), key])).slice(-600);
+    setLocalMapsLeads((prev) => prev.filter((l) => getLeadKey(l.company, l.title) !== key));
     await onUpdateSavedDiscovery({
       ...persisted,
       dismissedKeys: nextDismissed,
@@ -839,23 +857,34 @@ export function DiscoverView({
             <span>Checking your connected portals...</span>
           ) : connectedPortalList.length > 0 ? (
             <span>
-              <span className="font-semibold text-[#18181B]">Searching connected portals:</span>{' '}
-              {[...connectedPortalList.map((k) => PORTAL_LABELS[k]), 'Foundit India'].join(' · ')}
+              <span className="font-semibold text-[#18181B]">Connected portals only:</span>{' '}
+              {connectedPortalList.map((k) => PORTAL_LABELS[k]).join(' · ')}
             </span>
           ) : (
             <span>
-              <span className="font-semibold text-[#B45309]">Searching Foundit India only.</span> Connect LinkedIn, Naukri, or Apna in Settings to include your linked portals.
+              <span className="font-semibold text-[#B45309]">No portals connected yet.</span> Connect LinkedIn or Naukri in Settings (or click Reload) to pull openings from your linked accounts.
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F172A] hover:underline shrink-0"
-        >
-          <Settings className="w-3.5 h-3.5" />
-          Manage Portals
-        </button>
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            disabled={refreshingPortals}
+            onClick={() => void handleManualRefreshPortals()}
+            className="inline-flex items-center gap-1 text-xs font-medium text-[#52525B] hover:text-[#18181B]"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshingPortals ? 'animate-spin' : ''}`} />
+            {refreshingPortals ? 'Reloading...' : 'Reload Portals'}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0F172A] hover:underline"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            {connectedPortalList.length === 0 ? 'Reconnect Portals' : 'Manage Portals'}
+          </button>
+        </div>
       </div>
 
       {searchError && (

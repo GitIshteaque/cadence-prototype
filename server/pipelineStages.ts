@@ -758,17 +758,20 @@ async function discoverKolkataAndIndiaJobs(params: {
       }).catch(() => emptyRes)
     : Promise.resolve(emptyRes);
 
-  // Foundit.in (Monster India) is an open public India recruiter portal (no private account lock required)
-  const founditPromise = scrapeFounditIndiaJobs({
-    roleQuery: params.roleQuery,
-    alternativeQueries: params.alternativeQueries,
-    location: targetLocation,
-    keywords: params.keywords,
-    cvSkills: params.candidateBrief.skills,
-    careerLevel: params.candidateBrief.careerLevel,
-    page,
-    excludeSet: params.excludeSet,
-  }).catch(() => emptyRes);
+  // Foundit.in fallback only when no managed portals are connected
+  const founditPromise =
+    params.allowedJobPortals.size === 0
+      ? scrapeFounditIndiaJobs({
+          roleQuery: params.roleQuery,
+          alternativeQueries: params.alternativeQueries,
+          location: targetLocation,
+          keywords: params.keywords,
+          cvSkills: params.candidateBrief.skills,
+          careerLevel: params.candidateBrief.careerLevel,
+          page,
+          excludeSet: params.excludeSet,
+        }).catch(() => emptyRes)
+      : Promise.resolve(emptyRes);
 
   const naukriPromise = params.allowedJobPortals.has('naukri')
     ? scrapeNaukriIndiaJobs({

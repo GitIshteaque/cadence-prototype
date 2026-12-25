@@ -531,6 +531,22 @@ export async function saveWorkspaceSettings(
           url: sanitizeSafeHttpUrl(src.url, FIELD_LIMITS.sourceUrl),
         }))
         .filter((s) => Boolean(s.url)),
+      mapsLeads: (settings.savedDiscovery?.mapsLeads || []).slice(0, 15).map((lead) => ({
+        title: clip(lead.title, 240),
+        company: clip(lead.company, 180),
+        location: clip(lead.location, 180),
+        workMode: (['Remote', 'Hybrid', 'Onsite', 'Unspecified'].includes(lead.workMode)
+          ? lead.workMode
+          : 'Unspecified') as WorkMode,
+        compensation: clip(lead.compensation, 160),
+        summary: clip(lead.summary, 2500),
+        sourceUrl: sanitizeSafeHttpUrl(lead.sourceUrl, FIELD_LIMITS.sourceUrl),
+        requirements: clipList(lead.requirements, 12, 300),
+        contactEmail: clip(lead.contactEmail, FIELD_LIMITS.contactEmail),
+        contactPhone: clip(lead.contactPhone, FIELD_LIMITS.contactPhone),
+        contactName: clip(lead.contactName, FIELD_LIMITS.contactName),
+        ...(lead.sourcePortal ? { sourcePortal: clip(lead.sourcePortal, 60) } : {}),
+      })),
       updatedAtIso: clip(settings.savedDiscovery?.updatedAtIso, 40),
       queuedJobIds: Array.from(
         new Set(

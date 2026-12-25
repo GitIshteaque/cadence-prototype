@@ -195,6 +195,7 @@ export interface LlmSettingsSummary {
   freeLlmKeyConfigured: boolean;
   freeLlmKeyMasked: string;
   freeLlmBaseUrl: string;
+  cloudflareTunnelUrl?: string;
   freeLlmModel: string;
   openRouterKeyConfigured: boolean;
   openRouterKeyMasked: string;
@@ -545,6 +546,7 @@ export const pipelineApi = {
     primaryProviderPreference?: PrimaryLlmPreference;
     freeLlmApiKey?: string;
     freeLlmBaseUrl?: string;
+    cloudflareTunnelUrl?: string;
     freeLlmModel?: string;
     openRouterApiKey?: string;
     openRouterModel?: string;

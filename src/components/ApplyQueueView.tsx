@@ -36,6 +36,16 @@ import type {
   TailoredPackage,
 } from '../types/cadence';
 
+declare global {
+  interface Window {
+    CadenceAndroid?: {
+      dial?: (phone: string) => void;
+      shareWhatsAppWithCv?: (phone: string, company: string, zone: string, introText: string) => void;
+      openPortal?: (url: string) => void;
+    };
+  }
+}
+
 function sanitizeEntryRole(raw?: string): string {
   const cleaned = String(raw || '')
     .split('|')
@@ -835,7 +845,11 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                                 {row.phone && (
                                   <a
                                     href={`tel:${cleanDigits}`}
-                                    onClick={() => {
+                                    onClick={(e) => {
+                                      if (window.CadenceAndroid?.dial) {
+                                        e.preventDefault();
+                                        window.CadenceAndroid.dial(cleanDigits);
+                                      }
                                       updateCallStatus(row.id, 'Called — Follow Up');
                                       toggleMapsDone(row.id, true);
                                     }}
@@ -850,7 +864,18 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                                     href={waHref}
                                     target="_blank"
                                     rel="noreferrer"
-                                    onClick={() => toggleMapsDone(row.id, true)}
+                                    onClick={(e) => {
+                                      if (window.CadenceAndroid?.shareWhatsAppWithCv) {
+                                        e.preventDefault();
+                                        window.CadenceAndroid.shareWhatsAppWithCv(
+                                          row.phone || '',
+                                          cleanCompanyDisplay(row.company),
+                                          row.zoneLabel || '',
+                                          buildWhatsAppIntro(row)
+                                        );
+                                      }
+                                      toggleMapsDone(row.id, true);
+                                    }}
                                     title="Open WhatsApp with pre-filled intro"
                                     className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#15803D] bg-[#ECFDF5] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded"
                                   >
@@ -1028,7 +1053,11 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                         {row.phone && (
                           <a
                             href={`tel:${cleanDigits}`}
-                            onClick={() => {
+                            onClick={(e) => {
+                              if (window.CadenceAndroid?.dial) {
+                                e.preventDefault();
+                                window.CadenceAndroid.dial(cleanDigits);
+                              }
                               updateCallStatus(row.id, 'Called — Follow Up');
                               toggleMapsDone(row.id, true);
                             }}
@@ -1044,7 +1073,18 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                             href={waHref}
                             target="_blank"
                             rel="noreferrer"
-                            onClick={() => toggleMapsDone(row.id, true)}
+                            onClick={(e) => {
+                              if (window.CadenceAndroid?.shareWhatsAppWithCv) {
+                                e.preventDefault();
+                                window.CadenceAndroid.shareWhatsAppWithCv(
+                                  row.phone || '',
+                                  cleanCompanyDisplay(row.company),
+                                  row.zoneLabel || '',
+                                  buildWhatsAppIntro(row)
+                                );
+                              }
+                              toggleMapsDone(row.id, true);
+                            }}
                             title="Open WhatsApp with pre-filled intro"
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#15803D] bg-[#ECFDF5] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded-md"
                           >

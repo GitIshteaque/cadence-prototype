@@ -1777,6 +1777,7 @@ export interface LlmSettingsSummary {
   freeLlmKeyConfigured: boolean;
   freeLlmKeyMasked: string;
   freeLlmBaseUrl: string;
+  cloudflareTunnelUrl: string;
   freeLlmModel: string;
   openRouterKeyConfigured: boolean;
   openRouterKeyMasked: string;
@@ -1804,11 +1805,13 @@ export function getLlmSettingsSummary(): LlmSettingsSummary {
     freeLlmKeyMasked: maskSecret(freeKey),
     freeLlmBaseUrl:
       (
+        process.env.CLOUDFLARE_TUNNEL_URL ||
         process.env.FREE_LLM_API_BASE_URL ||
         process.env.FREELLMAPI_BASE_URL ||
         process.env.FREE_LLM_BASE_URL ||
         'https://api.freellmapi.com/v1'
       ).trim(),
+    cloudflareTunnelUrl: (process.env.CLOUDFLARE_TUNNEL_URL || '').trim(),
     freeLlmModel:
       (process.env.FREE_LLM_API_MODEL || process.env.FREELLMAPI_MODEL || process.env.FREE_LLM_MODEL || 'auto').trim(),
     openRouterKeyConfigured: Boolean(openRouterKey),
@@ -1860,6 +1863,7 @@ export function updateLlmSettings(input: {
   primaryProviderPreference?: PrimaryLlmPreference;
   freeLlmApiKey?: string;
   freeLlmBaseUrl?: string;
+  cloudflareTunnelUrl?: string;
   freeLlmModel?: string;
   openRouterApiKey?: string;
   openRouterModel?: string;
@@ -1879,6 +1883,19 @@ export function updateLlmSettings(input: {
     process.env.FREELLMAPI_KEY = clean;
     updates.FREE_LLM_API_KEY = clean;
     updates.FREELLMAPI_KEY = clean;
+  }
+
+  if (typeof input.cloudflareTunnelUrl === 'string') {
+    const clean = input.cloudflareTunnelUrl.trim().replace(/\/+$/, '');
+    process.env.CLOUDFLARE_TUNNEL_URL = clean;
+    updates.CLOUDFLARE_TUNNEL_URL = clean;
+    if (clean) {
+      const v1Url = clean.endsWith('/v1') ? clean : `${clean}/v1`;
+      process.env.FREE_LLM_API_BASE_URL = v1Url;
+      process.env.FREELLMAPI_BASE_URL = v1Url;
+      updates.FREE_LLM_API_BASE_URL = v1Url;
+      updates.FREELLMAPI_BASE_URL = v1Url;
+    }
   }
 
   if (typeof input.freeLlmBaseUrl === 'string' && input.freeLlmBaseUrl.trim()) {

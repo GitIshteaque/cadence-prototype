@@ -80,6 +80,7 @@ export function SettingsView({
   const [llmPref, setLlmPref] = useState<PrimaryLlmPreference>('auto');
   const [freeLlmKeyInput, setFreeLlmKeyInput] = useState('');
   const [freeLlmBaseUrlInput, setFreeLlmBaseUrlInput] = useState('https://api.freellmapi.com/v1');
+  const [cloudflareTunnelUrlInput, setCloudflareTunnelUrlInput] = useState('');
   const [openRouterKeyInput, setOpenRouterKeyInput] = useState('');
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const [savingLlm, setSavingLlm] = useState(false);
@@ -125,6 +126,7 @@ export function SettingsView({
       setLlmSettings(data);
       setLlmPref(data.primaryProviderPreference);
       setFreeLlmBaseUrlInput(data.freeLlmBaseUrl || 'https://api.freellmapi.com/v1');
+      setCloudflareTunnelUrlInput(data.cloudflareTunnelUrl || '');
     } catch {
       // ignore initial load error
     }
@@ -139,6 +141,7 @@ export function SettingsView({
         primaryProviderPreference: llmPref,
         freeLlmApiKey: freeLlmKeyInput.trim() || undefined,
         freeLlmBaseUrl: freeLlmBaseUrlInput.trim() || undefined,
+        cloudflareTunnelUrl: cloudflareTunnelUrlInput.trim(),
         openRouterApiKey: openRouterKeyInput.trim() || undefined,
         geminiApiKey: geminiKeyInput.trim() || undefined,
         runHealthTest: true,
@@ -609,16 +612,16 @@ export function SettingsView({
           <div className="flex items-center gap-2">
             <h2 className="text-base font-semibold text-[#18181B]">Cadence Android App (APK)</h2>
             <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-[#ECFDF5] text-[#15803D]">
-              v1.0.0 · Auto-Update Ready
+              v1.1.0 · Auto-Update Ready
             </span>
           </div>
           <p className="text-xs text-[#52525B]">
-            Install on your Android phone for persistent portal logins, 1-tap WhatsApp + PDF CV outreach, Cloudflare Tunnel LLM support, and RAM/battery optimization.
+            Exact 1:1 mobile replica of this web app + persistent Portal WebView logins, native WhatsApp + PDF CV outreach, Cloudflare Tunnel backend sync, and RAM/battery optimization.
           </p>
         </div>
         <a
           href="/downloads/cadence-android.apk"
-          download="Cadence-Career-v1.0.0.apk"
+          download="Cadence-Career-v1.1.0.apk"
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#15803D] hover:bg-[#166534] rounded-md whitespace-nowrap shrink-0"
         >
           <Download className="w-4 h-4" />
@@ -819,6 +822,19 @@ export function SettingsView({
                 value={freeLlmBaseUrlInput}
                 onChange={(e) => setFreeLlmBaseUrlInput(e.target.value)}
                 placeholder="https://api.freellmapi.com/v1"
+                className="w-full px-3 py-2 text-xs bg-white border border-[#E4E4E7] rounded-md"
+              />
+            </div>
+
+            <div className="space-y-1 md:col-span-2">
+              <label className="block text-xs font-medium text-[#52525B]">
+                Cloudflare Tunnel URL (Saved in Backend for Mobile &amp; Remote Access)
+              </label>
+              <input
+                type="text"
+                value={cloudflareTunnelUrlInput}
+                onChange={(e) => setCloudflareTunnelUrlInput(e.target.value)}
+                placeholder="https://xxxx.trycloudflare.com (automatically routes FreeLLMAPI remotely)"
                 className="w-full px-3 py-2 text-xs bg-white border border-[#E4E4E7] rounded-md"
               />
             </div>

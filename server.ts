@@ -140,6 +140,7 @@ export async function createCadenceApp() {
             : undefined,
         freeLlmApiKey: typeof b.freeLlmApiKey === 'string' ? b.freeLlmApiKey : undefined,
         freeLlmBaseUrl: typeof b.freeLlmBaseUrl === 'string' ? b.freeLlmBaseUrl : undefined,
+        cloudflareTunnelUrl: typeof b.cloudflareTunnelUrl === 'string' ? b.cloudflareTunnelUrl : undefined,
         freeLlmModel: typeof b.freeLlmModel === 'string' ? b.freeLlmModel : undefined,
         openRouterApiKey: typeof b.openRouterApiKey === 'string' ? b.openRouterApiKey : undefined,
         openRouterModel: typeof b.openRouterModel === 'string' ? b.openRouterModel : undefined,

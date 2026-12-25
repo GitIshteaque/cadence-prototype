@@ -134,7 +134,7 @@ export async function createCadenceApp() {
       });
       if (b.runHealthTest === true) {
         const ping = await pingFreeLlmHealth();
-        return { ...summary, healthTest: ping };
+        return { ...getLlmSettingsSummary(), healthTest: ping };
       }
       return summary;
     })

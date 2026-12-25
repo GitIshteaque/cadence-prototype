@@ -419,7 +419,7 @@ export function OverviewView({
                         : llmUsage.status === 'error'
                           ? 'Error'
                           : 'Ready'}{' '}
-                  ({llmUsage.totalCalls} calls · {llmUsage.totalTokens.toLocaleString()} tok)
+                  ({Number(llmUsage.totalCalls || 0)} calls · {Number(llmUsage.totalTokens || 0).toLocaleString()} tok)
                 </span>
               </>
             )}

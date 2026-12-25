@@ -334,7 +334,7 @@ export const LogsView: React.FC = () => {
             <div>
               <div className="text-[#71717A]">Tokens Used</div>
               <div className="text-base font-semibold font-mono tabular-nums text-[#18181B]">
-                {llmUsage.totalTokens.toLocaleString()}
+                {Number(llmUsage.totalTokens || 0).toLocaleString()}
               </div>
             </div>
             <div>

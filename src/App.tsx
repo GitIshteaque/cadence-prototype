@@ -137,11 +137,22 @@ function ConsultancyWorkspace() {
 
   useEffect(() => {
     let active = true;
+    let autoPinged = false;
     const refreshLlm = () => {
       pipelineApi
         .getLlmUsage()
         .then(({ data }) => {
-          if (active) setLlmUsage(data);
+          if (!active) return;
+          setLlmUsage(data);
+          if (!autoPinged && data.configured && data.status === 'idle') {
+            autoPinged = true;
+            pipelineApi
+              .pingLlm()
+              .then((pingRes) => {
+                if (active && pingRes.data) setLlmUsage(pingRes.data);
+              })
+              .catch(() => undefined);
+          }
         })
         .catch(() => undefined);
     };

@@ -1051,11 +1051,20 @@ export async function callPrimaryLlmText(params: {
   }
 
   if (openRouterCfg) {
-    const text = await callOpenRouterChat({ ...params, stage });
-    return { text, provider: 'openrouter' };
+    try {
+      const text = await callOpenRouterChat({ ...params, stage });
+      return { text, provider: 'openrouter' };
+    } catch (err) {
+      const isRateLimit = err instanceof PipelineError && err.status === 429;
+      if (isRateLimit && hasGeminiKey()) {
+        // Fall through to Gemini below when OpenRouter daily free limit (50/day) is reached
+      } else {
+        throw err;
+      }
+    }
   }
 
-  if (!geminiOff && hasGeminiKey()) {
+  if ((!geminiOff || openRouterCfg) && hasGeminiKey()) {
     const started = Date.now();
     inFlightRequests += 1;
     try {

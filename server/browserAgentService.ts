@@ -1856,7 +1856,7 @@ export async function importPortalSessionCookies(params: {
     saveSyncedBrowserMeta(cleanEmail, { userAgent: params.userAgent });
   }
 
-  const ctx = await getPersistentBrowserContext(cleanEmail);
+  const ctx = process.env.VERCEL === '1' ? null : await getPersistentBrowserContext(cleanEmail);
   const touchedKeys = new Set<PortalLoginKey>();
 
   const sanitizedCookies: Array<{
@@ -1937,19 +1937,38 @@ export async function importPortalSessionCookies(params: {
   }
 
   const expandedSanitizedCookies = expandPortalAuthCookies(sanitizedCookies);
+  const storageFile = getUserStorageStateFile(cleanEmail);
   if (expandedSanitizedCookies.length > 0) {
-    try {
-      await ctx.addCookies(expandedSanitizedCookies);
-    } catch {
-      for (const c of expandedSanitizedCookies) {
-        await ctx.addCookies([c]).catch(() => undefined);
+    if (ctx) {
+      try {
+        await ctx.addCookies(expandedSanitizedCookies);
+      } catch {
+        for (const c of expandedSanitizedCookies) {
+          await ctx.addCookies([c]).catch(() => undefined);
+        }
       }
+    } else {
+      // Serverless / Vercel mode: persist cookies directly to storage-state.json without Playwright
+      const existing = readSavedStorageState(cleanEmail) || { cookies: [], origins: [] };
+      const cookieMap = new Map<string, StoredCookie>();
+      for (const c of existing.cookies || []) {
+        if (c?.name && c?.domain) {
+          cookieMap.set(`${c.domain.toLowerCase()}|${c.path || '/'}|${c.name}`, c);
+        }
+      }
+      for (const c of expandedSanitizedCookies) {
+        cookieMap.set(`${c.domain.toLowerCase()}|${c.path || '/'}|${c.name}`, c);
+      }
+      fs.writeFileSync(
+        storageFile,
+        JSON.stringify({ cookies: Array.from(cookieMap.values()), origins: existing.origins || [] }),
+        { mode: 0o600 }
+      );
     }
   }
 
   // 3. Merge allowlisted SPA localStorage origins (for Apna, Naukri, Shine, etc.)
   let importedOrigins = 0;
-  const storageFile = getUserStorageStateFile(cleanEmail);
   if (Array.isArray(params.origins) && params.origins.length > 0) {
     const existing = readSavedStorageState(cleanEmail) || { cookies: [], origins: [] };
     const originMap = new Map<string, Array<{ name: string; value: string }>>();
@@ -1992,16 +2011,21 @@ export async function importPortalSessionCookies(params: {
         origin,
         localStorage,
       }));
+      const currentCookies = ctx ? await ctx.cookies() : (readSavedStorageState(cleanEmail)?.cookies || []);
       fs.writeFileSync(
         storageFile,
-        JSON.stringify({ cookies: await ctx.cookies(), origins: mergedOrigins }),
+        JSON.stringify({ cookies: currentCookies, origins: mergedOrigins }),
         { mode: 0o600 }
       );
-      await restoreSavedOriginsIfMissing(ctx, cleanEmail);
+      if (ctx) {
+        await restoreSavedOriginsIfMissing(ctx, cleanEmail);
+      }
     }
   }
 
-  await persistStorageStateSnapshot(ctx, cleanEmail);
+  if (ctx) {
+    await persistStorageStateSnapshot(ctx, cleanEmail);
+  }
   let portals = await getConnectedPortalSessions(cleanEmail);
 
   const connectedKeys: PortalLoginKey[] = [];

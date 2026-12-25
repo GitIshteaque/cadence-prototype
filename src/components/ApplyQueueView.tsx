@@ -7,10 +7,13 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   Eye,
   FileText,
   Flag,
+  LayoutGrid,
+  List,
   Loader2,
   Mail,
   MapPin,
@@ -230,6 +233,72 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
   const [emailSendingId, setEmailSendingId] = useState<string | null>(null);
   const [emailSentIds, setEmailSentIds] = useState<Record<string, boolean>>({});
   const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
+  const [mapsViewMode, setMapsViewMode] = useState<'grid' | 'list'>('grid');
+  const [mapsDoneByRowId, setMapsDoneByRowId] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('cadence_maps_done_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [expandedPrepIds, setExpandedPrepIds] = useState<Record<string, boolean>>({});
+  const [portalSelection, setPortalSelection] = useState<Record<string, boolean>>({});
+
+  const selectedQueuedJobs = useMemo(
+    () => queuedJobs.filter((j) => portalSelection[j.id] !== false),
+    [queuedJobs, portalSelection]
+  );
+
+  const togglePortalJobSelection = (jobId: string) => {
+    setPortalSelection((prev) => ({
+      ...prev,
+      [jobId]: prev[jobId] === false ? true : false,
+    }));
+  };
+
+  const setAllPortalJobSelection = (checked: boolean) => {
+    const next: Record<string, boolean> = {};
+    for (const j of queuedJobs) next[j.id] = checked;
+    setPortalSelection(next);
+  };
+
+  const toggleMapsDone = (rowId: string, forcedValue?: boolean) => {
+    setMapsDoneByRowId((prev) => {
+      const nextVal = typeof forcedValue === 'boolean' ? forcedValue : !prev[rowId];
+      const next = { ...prev, [rowId]: nextVal };
+      try {
+        localStorage.setItem('cadence_maps_done_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const buildWhatsAppIntro = (row: MapsOfficeLead): string => {
+    const name = profile?.fullName?.trim() || 'Candidate';
+    const headline = profile?.headline?.trim() || 'Customer Support & Operations Executive';
+    const topSkills = Array.isArray(profile?.skills) ? profile.skills.slice(0, 3).join(', ') : '';
+    const zone = row.zoneLabel || 'Kolkata';
+    const phoneLine = profile?.phone?.trim() ? `\nContact: ${profile.phone.trim()}` : '';
+    return `Hello ${row.company} Hiring Team,\n\nMy name is ${name}. I am a ${headline} based in Kolkata${topSkills ? ` with hands-on skills in ${topSkills}` : ''}. I am reaching out regarding relevant openings at your ${zone} office and am sharing my CV here for your review.\n\nBest regards,\n${name}${phoneLine}`;
+  };
+
+  const handleDownloadOriginalCv = () => {
+    const cvText = profile?.rawCvText?.trim();
+    if (!cvText) return;
+    const blob = new Blob([cvText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = (profile?.fullName || 'Candidate').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    a.href = url;
+    a.download = `${safeName}_CV.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const loadMapsOffices = async () => {
     setMapsLoading(true);
@@ -291,6 +360,7 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
       const json = await res.json();
       if (json?.ok && json.data) {
         setCallPrepByRowId((prev) => ({ ...prev, [row.id]: json.data }));
+        setExpandedPrepIds((prev) => ({ ...prev, [row.id]: true }));
         return json.data as CallPrepScript;
       }
       setMapsError(json?.error || 'Failed to generate Call Prep script.');
@@ -327,6 +397,7 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
 
       setEmailSentIds((prev) => ({ ...prev, [row.id]: true }));
       updateCallStatus(row.id, 'Email Sent');
+      toggleMapsDone(row.id, true);
     } catch (err: any) {
       setMapsError(err?.message || `Failed to send email to ${row.hrEmail}`);
     } finally {
@@ -437,8 +508,14 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
           )}
           <button
             type="button"
-            disabled={queuedJobs.length === 0 || (isAutoApplying && unqueuedForActiveRun.length === 0)}
-            onClick={() => onStartAutoApplyAll(isAutoApplying ? unqueuedForActiveRun : queuedJobs)}
+            disabled={
+              queuedJobs.length === 0 ||
+              (!isAutoApplying && selectedQueuedJobs.length === 0) ||
+              (isAutoApplying && unqueuedForActiveRun.length === 0)
+            }
+            onClick={() =>
+              onStartAutoApplyAll(isAutoApplying ? unqueuedForActiveRun : selectedQueuedJobs)
+            }
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-md disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
           >
             {isAutoApplying && unqueuedForActiveRun.length === 0 ? (
@@ -450,7 +527,9 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
               ? unqueuedForActiveRun.length > 0
                 ? `+ Queue Remaining (${unqueuedForActiveRun.length})`
                 : 'All Queued & Running...'
-              : `Auto-Apply All (${queuedJobs.length})`}
+              : selectedQueuedJobs.length === queuedJobs.length
+                ? `Auto-Apply All (${queuedJobs.length})`
+                : `Auto-Apply Selected (${selectedQueuedJobs.length})`}
           </button>
         </div>
       </div>
@@ -494,7 +573,7 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                 Direct phone calling, WhatsApp, intro emails, and CV-tailored statement-based Call Prep scripts for verified Kolkata offices.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -502,8 +581,45 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                   value={mapsSearchFilter}
                   onChange={(e) => setMapsSearchFilter(e.target.value)}
                   placeholder="Filter company, zone, phone..."
-                  className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#E4E4E7] rounded-md text-[#18181B] w-56"
+                  className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#E4E4E7] rounded-md text-[#18181B] w-52"
                 />
+              </div>
+              {profile?.rawCvText?.trim() && (
+                <button
+                  type="button"
+                  onClick={handleDownloadOriginalCv}
+                  title="Download your original CV to attach in WhatsApp"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  CV File
+                </button>
+              )}
+              <div className="inline-flex items-center rounded-md border border-[#E4E4E7] bg-white overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setMapsViewMode('grid')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium ${
+                    mapsViewMode === 'grid'
+                      ? 'bg-[#0F172A] text-white'
+                      : 'text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  Excel Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMapsViewMode('list')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium ${
+                    mapsViewMode === 'list'
+                      ? 'bg-[#0F172A] text-white'
+                      : 'text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  Cards
+                </button>
               </div>
               <button
                 type="button"
@@ -539,10 +655,221 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                 Go to Find Jobs
               </button>
             </div>
+          ) : mapsViewMode === 'grid' ? (
+            <div className="bg-white border border-[#E4E4E7] rounded-lg overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2 text-xs text-[#52525B]">
+                <span>
+                  Progress:{' '}
+                  <strong className="text-[#18181B]">
+                    {filteredMapsRows.filter((r) => mapsDoneByRowId[r.id]).length}/{filteredMapsRows.length}
+                  </strong>{' '}
+                  completed (tick ✓ to track outreach)
+                </span>
+                <span className="text-[11px] text-[#71717A]">
+                  WhatsApp opens with your pre-filled intro; attach your CV file in chat.
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#F8F9FA] border-b border-[#E4E4E7] text-[#52525B]">
+                      <th className="py-2.5 px-3 font-semibold w-10 text-center">✓</th>
+                      <th className="py-2.5 px-2 font-semibold w-10">#</th>
+                      <th className="py-2.5 px-3 font-semibold min-w-[200px]">Company &amp; Zone</th>
+                      <th className="py-2.5 px-3 font-semibold min-w-[130px]">Phone</th>
+                      <th className="py-2.5 px-3 font-semibold min-w-[160px]">HR Email</th>
+                      <th className="py-2.5 px-3 font-semibold min-w-[150px]">Status</th>
+                      <th className="py-2.5 px-3 font-semibold min-w-[290px]">Outreach Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E4E4E7]">
+                    {filteredMapsRows.map((row, idx) => {
+                      const prep = callPrepByRowId[row.id];
+                      const isPrepOpen = Boolean(prep && expandedPrepIds[row.id]);
+                      const isDone = Boolean(mapsDoneByRowId[row.id]);
+                      const currentStatus = callStatusByRowId[row.id] || 'Ready to Call';
+                      const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
+                      const waNumber = cleanDigits.startsWith('+')
+                        ? cleanDigits.slice(1)
+                        : cleanDigits.length === 10
+                        ? `91${cleanDigits}`
+                        : cleanDigits;
+                      const waHref = waNumber
+                        ? `https://wa.me/${waNumber}?text=${encodeURIComponent(buildWhatsAppIntro(row))}`
+                        : '';
+
+                      return (
+                        <React.Fragment key={row.id}>
+                          <tr className={`hover:bg-[#F8F9FA] transition-colors ${isDone ? 'opacity-80' : ''}`}>
+                            <td className="py-2.5 px-3 text-center align-top">
+                              <input
+                                type="checkbox"
+                                checked={isDone}
+                                onChange={() => toggleMapsDone(row.id)}
+                                title="Mark outreach completed"
+                                className="w-4 h-4 accent-[#15803D] cursor-pointer mt-0.5"
+                              />
+                            </td>
+                            <td className="py-2.5 px-2 font-mono text-[#71717A] align-top">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-3 align-top space-y-0.5">
+                              <div className={`font-semibold text-[#18181B] ${isDone ? 'line-through' : ''}`}>
+                                {row.company}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#52525B]">
+                                <span>{row.zoneLabel}</span>
+                                {row.verificationBadge && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#15803D] font-medium">
+                                    {row.verificationBadge}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[#18181B] align-top whitespace-nowrap">
+                              {row.phone || '—'}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[#18181B] align-top break-all">
+                              {row.hrEmail || '—'}
+                            </td>
+                            <td className="py-2.5 px-3 align-top">
+                              <select
+                                value={currentStatus}
+                                onChange={(e) => updateCallStatus(row.id, e.target.value)}
+                                className="px-2 py-1 text-xs bg-white border border-[#E4E4E7] rounded text-[#18181B] w-full"
+                              >
+                                <option value="Ready to Call">Ready to Call</option>
+                                <option value="Called — No Answer">Called — No Answer</option>
+                                <option value="Called — Follow Up">Called — Follow Up</option>
+                                <option value="Email Sent">Email Sent</option>
+                                <option value="Interview Scheduled">Interview Scheduled</option>
+                                <option value="Not Interested">Not Interested</option>
+                              </select>
+                            </td>
+                            <td className="py-2.5 px-3 align-top">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {row.phone && (
+                                  <a
+                                    href={`tel:${cleanDigits}`}
+                                    onClick={() => {
+                                      updateCallStatus(row.id, 'Called — Follow Up');
+                                      toggleMapsDone(row.id, true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-white bg-[#15803D] hover:bg-[#166534] rounded"
+                                  >
+                                    <Phone className="w-3 h-3" />
+                                    Call
+                                  </a>
+                                )}
+                                {waHref && (
+                                  <a
+                                    href={waHref}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={() => toggleMapsDone(row.id, true)}
+                                    title="Open WhatsApp with pre-filled intro"
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#15803D] bg-[#ECFDF5] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded"
+                                  >
+                                    WhatsApp
+                                  </a>
+                                )}
+                                {row.hrEmail && (
+                                  <button
+                                    type="button"
+                                    disabled={emailSendingId === row.id}
+                                    onClick={() => void handleSendMapsIntroEmail(row)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-white bg-[#0284C7] hover:bg-[#0369A1] rounded disabled:opacity-50"
+                                  >
+                                    {emailSendingId === row.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Mail className="w-3 h-3" />
+                                    )}
+                                    {emailSentIds[row.id] ? 'Emailed' : 'Email'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={prepLoadingId === row.id}
+                                  onClick={() => {
+                                    if (prep) {
+                                      setExpandedPrepIds((prev) => ({ ...prev, [row.id]: !prev[row.id] }));
+                                    } else {
+                                      void requestCallPrep(row);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#18181B] bg-white border border-[#E4E4E7] hover:bg-[#F8F9FA] rounded disabled:opacity-50"
+                                >
+                                  {prepLoadingId === row.id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="w-3 h-3 text-[#7C3AED]" />
+                                  )}
+                                  {isPrepOpen ? 'Hide Prep' : prep ? 'Show Prep' : 'Call Prep'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                          {isPrepOpen && prep && (
+                            <tr className="bg-[#F8F9FA]">
+                              <td colSpan={7} className="p-3 border-t border-[#E4E4E7]">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                  <div className="bg-white border border-[#E4E4E7] rounded-md p-3 space-y-1.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-semibold uppercase tracking-wide text-[#52525B]">
+                                        1. Call Intro (Statement)
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleCopyScript(`${row.id}-intro`, prep.callIntro)}
+                                        className="inline-flex items-center gap-1 text-[11px] text-[#52525B] hover:text-[#18181B]"
+                                      >
+                                        {copiedFieldId === `${row.id}-intro` ? (
+                                          <Check className="w-3 h-3 text-[#15803D]" />
+                                        ) : (
+                                          <Copy className="w-3 h-3" />
+                                        )}
+                                        Copy
+                                      </button>
+                                    </div>
+                                    <p className="text-xs text-[#18181B] leading-relaxed">{prep.callIntro}</p>
+                                  </div>
+                                  <div className="bg-white border border-[#E4E4E7] rounded-md p-3 space-y-1.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-semibold uppercase tracking-wide text-[#52525B]">
+                                        2. Direct Ask (From CV)
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleCopyScript(`${row.id}-ask`, prep.directAsk)}
+                                        className="inline-flex items-center gap-1 text-[11px] text-[#52525B] hover:text-[#18181B]"
+                                      >
+                                        {copiedFieldId === `${row.id}-ask` ? (
+                                          <Check className="w-3 h-3 text-[#15803D]" />
+                                        ) : (
+                                          <Copy className="w-3 h-3" />
+                                        )}
+                                        Copy
+                                      </button>
+                                    </div>
+                                    <p className="text-xs text-[#18181B] leading-relaxed">{prep.directAsk}</p>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           ) : (
             <div className="space-y-3">
               {filteredMapsRows.map((row) => {
                 const prep = callPrepByRowId[row.id];
+                const isDone = Boolean(mapsDoneByRowId[row.id]);
                 const currentStatus = callStatusByRowId[row.id] || 'Ready to Call';
                 const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
                 const waNumber = cleanDigits.startsWith('+')
@@ -550,6 +877,9 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                   : cleanDigits.length === 10
                   ? `91${cleanDigits}`
                   : cleanDigits;
+                const waHref = waNumber
+                  ? `https://wa.me/${waNumber}?text=${encodeURIComponent(buildWhatsAppIntro(row))}`
+                  : '';
 
                 return (
                   <div
@@ -618,7 +948,10 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                         {row.phone && (
                           <a
                             href={`tel:${cleanDigits}`}
-                            onClick={() => updateCallStatus(row.id, 'Called — Follow Up')}
+                            onClick={() => {
+                              updateCallStatus(row.id, 'Called — Follow Up');
+                              toggleMapsDone(row.id, true);
+                            }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#15803D] hover:bg-[#166534] rounded-md"
                           >
                             <Phone className="w-3.5 h-3.5" />
@@ -626,11 +959,13 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                           </a>
                         )}
 
-                        {waNumber && (
+                        {waHref && (
                           <a
-                            href={`https://wa.me/${waNumber}`}
+                            href={waHref}
                             target="_blank"
                             rel="noreferrer"
+                            onClick={() => toggleMapsDone(row.id, true)}
+                            title="Open WhatsApp with pre-filled intro"
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#15803D] bg-[#ECFDF5] border border-[#BBF7D0] hover:bg-[#DCFCE7] rounded-md"
                           >
                             WhatsApp
@@ -670,10 +1005,10 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                     </div>
 
                     {prep && (
-                      <div className="border-t border-[#E4E4E7] pt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
-                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-3 space-y-1.5">
+                      <div className="border-t border-[#E4E4E7] pt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#334155]">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#52525B]">
                               1. Call Intro (Statement)
                             </span>
                             <button
@@ -692,9 +1027,9 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                           <p className="text-xs text-[#18181B] leading-relaxed">{prep.callIntro}</p>
                         </div>
 
-                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-3 space-y-1.5">
+                        <div className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#334155]">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#52525B]">
                               2. Direct Ask (From CV)
                             </span>
                             <button
@@ -711,27 +1046,6 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                             </button>
                           </div>
                           <p className="text-xs text-[#18181B] leading-relaxed">{prep.directAsk}</p>
-                        </div>
-
-                        <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-3 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#334155]">
-                              3. Email Intro
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyScript(`${row.id}-email`, prep.emailIntro)}
-                              className="inline-flex items-center gap-1 text-[11px] text-[#52525B] hover:text-[#18181B]"
-                            >
-                              {copiedFieldId === `${row.id}-email` ? (
-                                <Check className="w-3 h-3 text-[#15803D]" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                              Copy
-                            </button>
-                          </div>
-                          <p className="text-xs text-[#18181B] leading-relaxed whitespace-pre-line">{prep.emailIntro}</p>
                         </div>
                       </div>
                     )}
@@ -918,7 +1232,22 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
         </div>
       ) : (
         <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[#52525B]">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setAllPortalJobSelection(selectedQueuedJobs.length < queuedJobs.length)}
+                className="font-medium text-[#18181B] hover:underline"
+              >
+                {selectedQueuedJobs.length < queuedJobs.length ? 'Tick All' : 'Untick All'}
+              </button>
+              <span>
+                {selectedQueuedJobs.length} of {queuedJobs.length} ticked for Auto-Apply
+              </span>
+            </div>
+          </div>
           {queuedJobs.map((job, idx) => {
+            const isSelected = portalSelection[job.id] !== false;
             const isActive = isAutoApplying && activeJobId === job.id;
             const runPosition = queuedRunIds.indexOf(job.id);
             const isQueuedNext = isAutoApplying && !isActive && runPosition >= 0;
@@ -945,6 +1274,13 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="min-w-0 space-y-1.5">
                     <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => togglePortalJobSelection(job.id)}
+                        title="Tick to include in Auto-Apply"
+                        className="w-4 h-4 accent-[#0F172A] cursor-pointer shrink-0"
+                      />
                       <span className="text-xs font-mono tabular-nums text-[#71717A]">
                         {String(idx + 1).padStart(2, '0')}
                       </span>

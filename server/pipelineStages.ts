@@ -21,6 +21,7 @@ import {
   deriveCvAlternativeSearchQueries,
   extractCompanyWebsiteFromJobPage,
   extractJsonLdJobPosting,
+  isDomainOrLocationMismatch,
   isExcludedLead,
   isIndiaOrWorldwideEligibleRemote,
   isSeniorityMismatch,
@@ -1287,6 +1288,25 @@ export async function discoverJobs(params: {
       excludedCount += 1;
       continue;
     }
+    // Hard CV-domain & Kolkata/Pan-India location filter
+    if (
+      isDomainOrLocationMismatch({
+        jobTitle: lead.title,
+        jobLocation: lead.location,
+        jobSummary: lead.summary,
+        candidateContextText: [
+          effectiveRoleQuery,
+          candidateBrief.headline,
+          ...candidateBrief.recentTitles,
+          ...candidateBrief.skills,
+          ...(params.profile?.hardGates?.targetRoles || []),
+        ].join(' '),
+        requestedLocation: effectiveLocation,
+      })
+    ) {
+      excludedCount += 1;
+      continue;
+    }
     if (isExcludedLead(excludeSet, lead.company, lead.title, lead.sourceUrl)) {
       excludedCount += 1;
       continue;
@@ -1371,7 +1391,8 @@ export async function discoverJobs(params: {
       rating -= 6;
     }
 
-    const clamped = Math.max(35, Math.min(97, Math.round(rating)));
+    const maxAllowedRating = titleMatches === 0 ? 68 : titleMatches === 1 && skillBonus === 0 ? 82 : 97;
+    const clamped = Math.max(35, Math.min(maxAllowedRating, Math.round(rating)));
     const reasonText = reasons.slice(0, 3).join(' · ') || 'CV profile baseline match';
     return { rating: clamped, reason: reasonText };
   };

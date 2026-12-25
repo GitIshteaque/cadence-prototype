@@ -1730,6 +1730,18 @@ function ConsultancyWorkspace() {
                   onCreateJob={handleCreateJob}
                   onAddToQueue={handleAddToQueue}
                   onAutoApplyLead={handleAutoApplyLead}
+                  onMarkAppliedAndEmail={async (input) => {
+                    if (!user) return;
+                    const jobId = await createJobRecord(user.uid, input);
+                    await updateJobOutcome(user.uid, jobId, {
+                      stage: 'applied',
+                      appliedDate: todayIso(),
+                    });
+                    setSelectedJobId(jobId);
+                    setStudioInitialTab('studio');
+                    setStudioAutoFocusEmail(true);
+                    setActiveView('studio');
+                  }}
                   onFlagLead={handleFlagDiscoveredLead}
                   onOpenQueue={() => setActiveView('queue')}
                   onOpenSettings={() => setActiveView('settings')}

@@ -200,6 +200,46 @@ export function isSeniorityMismatch(
   return false;
 }
 
+export function isDomainOrLocationMismatch(params: {
+  jobTitle: string;
+  jobLocation: string;
+  jobSummary?: string;
+  candidateContextText: string;
+  requestedLocation: string;
+}): boolean {
+  const title = (params.jobTitle || '').toLowerCase();
+  const summary = (params.jobSummary || '').toLowerCase();
+  const cand = (params.candidateContextText || '').toLowerCase();
+  const reqLoc = (params.requestedLocation || '').toLowerCase();
+  const jobLoc = (params.jobLocation || '').toLowerCase();
+
+  // 1. Domain mismatch: block Engineering / Technical / Medical-Equipment / Hardware roles for non-engineering CVs
+  const candHasEngineering =
+    /\b(engineer|developer|programmer|software|devops|sre|architect|technician|mechanic|firmware|embedded|sdet|qa\s*automation|coding|java|python|c\+\+|react|node\.?js|aws|kubernetes|docker|cath\s*lab|mri|radiology|nurse|medical)\b/i.test(
+      cand
+    );
+  const jobIsEngineeringOrMedicalTech =
+    /\b(engineer|developer|programmer|devops|sre|technician|mechanic|firmware|embedded|sdet|cath\s*lab|mri|radiology|x-ray|multi-modality|nurse|pharmacist)\b/i.test(
+      title
+    );
+
+  if (!candHasEngineering && jobIsEngineeringOrMedicalTech) {
+    return true;
+  }
+
+  // 2. Strict Kolkata / Pan-India location gate
+  if (/\bkolkata\b/i.test(reqLoc)) {
+    const isPanIndia = /\b(pan[\s-]*india|all\s+over\s+india|anywhere\s+in\s+india)\b/i.test(
+      `${title} ${jobLoc} ${summary.slice(0, 350)}`
+    );
+    if (isPanIndia) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 const ROLE_QUERY_NOISE_WORDS = new Set([
   'seeking',
   'looking',
@@ -1628,9 +1668,10 @@ export async function scrapeLinkedInIndiaJobs(params: {
       keywords: kwOverride || queryText,
       location: locOverride || loc,
       start: String(startOffset),
+      sortBy: 'DD',
     });
     if (includeTimeFilter) {
-      searchParams.set('f_TPR', 'r2592000'); // Past 30 days (fresh active roles)
+      searchParams.set('f_TPR', 'r604800'); // Past 7 days, sorted most recent first
     }
     const url = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?${searchParams.toString()}`;
     const attemptFetch = async (): Promise<Response | null> => {
@@ -1701,16 +1742,21 @@ export async function scrapeLinkedInIndiaJobs(params: {
     });
   }
 
-  // Filter out seniority mismatches & already-saved/dismissed jobs
+  // Filter out seniority mismatches & already-saved/dismissed jobs, and sort newest-first
   const filterFresh = (cards: RawLinkedInCard[]) => {
     const seen = new Set<string>();
-    return cards.filter((c) => {
+    const filtered = cards.filter((c) => {
       if (isSeniorityMismatch(c.title, params.careerLevel)) return false;
       if (isExcludedLead(params.excludeSet, c.company, c.title, c.sourceUrl)) return false;
       const key = normalizeLeadExcludeKey(c.company, c.title);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
+    });
+    return filtered.sort((a, b) => {
+      const ta = Date.parse(a.postedAt || '') || 0;
+      const tb = Date.parse(b.postedAt || '') || 0;
+      return tb - ta;
     });
   };
 

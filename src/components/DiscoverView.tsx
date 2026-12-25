@@ -40,6 +40,7 @@ interface DiscoverViewProps {
   onCreateJob: (input: NewJobInput, openImmediately?: boolean) => Promise<string>;
   onAddToQueue: (jobIds: string[]) => Promise<void>;
   onAutoApplyLead: (input: NewJobInput) => Promise<void>;
+  onMarkAppliedAndEmail?: (input: NewJobInput) => Promise<void>;
   onFlagLead?: (lead: DiscoveredJobLead, reason: string) => Promise<void>;
   onOpenQueue: () => void;
   onOpenSettings: () => void;
@@ -132,6 +133,7 @@ export function DiscoverView({
   onCreateJob,
   onAddToQueue,
   onAutoApplyLead,
+  onMarkAppliedAndEmail,
   onFlagLead,
   onOpenQueue,
   onOpenSettings,
@@ -177,6 +179,8 @@ export function DiscoverView({
   const [notice, setNotice] = useState<string | null>(null);
   const [skippedHistoryCount, setSkippedHistoryCount] = useState<number>(0);
   const [busyLeadKey, setBusyLeadKey] = useState<string | null>(null);
+  const [openedPortals, setOpenedPortals] = useState<Record<string, boolean>>({});
+  const [copiedPhoneKey, setCopiedPhoneKey] = useState<string | null>(null);
   const [queuingAll, setQueuingAll] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
@@ -570,6 +574,20 @@ export function DiscoverView({
       await onAutoApplyLead(leadToNewJobInput(lead));
     } catch (err) {
       setSearchError(err instanceof Error ? err.message : 'Could not start auto-apply.');
+    } finally {
+      setBusyLeadKey(null);
+    }
+  }
+
+  async function handleMarkAppliedNow(lead: DiscoveredJobLead) {
+    if (!onMarkAppliedAndEmail) return;
+    const key = getLeadKey(lead.company, lead.title);
+    setBusyLeadKey(key);
+    setSearchError(null);
+    try {
+      await onMarkAppliedAndEmail(leadToNewJobInput(lead));
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : 'Could not mark job as applied.');
     } finally {
       setBusyLeadKey(null);
     }
@@ -1139,15 +1157,34 @@ export function DiscoverView({
                         {(lead.contactEmail || lead.contactPhone) && (
                           <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-[#15803D]">
                             {lead.contactEmail && (
-                              <span className="inline-flex items-center gap-1">
+                              <a
+                                href={`mailto:${lead.contactEmail}`}
+                                className="inline-flex items-center gap-1 hover:underline"
+                              >
                                 <Mail className="w-3.5 h-3.5" />
                                 {lead.contactEmail}
-                              </span>
+                              </a>
                             )}
                             {lead.contactPhone && (
-                              <span className="inline-flex items-center gap-1">
-                                <Phone className="w-3.5 h-3.5" />
-                                {lead.contactPhone}
+                              <span className="inline-flex items-center gap-1.5 font-medium">
+                                <a
+                                  href={`tel:${lead.contactPhone.replace(/[^\d+]/g, '')}`}
+                                  className="inline-flex items-center gap-1 hover:underline"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                  {lead.contactPhone}
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(lead.contactPhone || '');
+                                    setCopiedPhoneKey(key);
+                                    setTimeout(() => setCopiedPhoneKey((prev) => (prev === key ? null : prev)), 1800);
+                                  }}
+                                  className="px-1.5 py-0.5 text-[10px] border border-[#15803D]/30 rounded hover:bg-[#15803D]/10"
+                                >
+                                  {copiedPhoneKey === key ? 'Copied' : 'Copy'}
+                                </button>
                               </span>
                             )}
                           </div>
@@ -1164,6 +1201,35 @@ export function DiscoverView({
                           {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                           Auto-Apply
                         </button>
+
+                        {lead.sourceUrl && (
+                          <a
+                            href={sanitizeSafeHttpUrl(lead.sourceUrl)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => setOpenedPortals((prev) => ({ ...prev, [key]: true }))}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open &amp; Apply
+                          </a>
+                        )}
+
+                        {onMarkAppliedAndEmail && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleMarkAppliedNow(lead)}
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors disabled:opacity-45 ${
+                              openedPortals[key]
+                                ? 'bg-[#15803D] text-white border-[#15803D] hover:bg-[#166534]'
+                                : 'text-[#15803D] bg-white border-[#15803D]/30 hover:bg-[#15803D]/5'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Mark Applied &amp; Email
+                          </button>
+                        )}
 
                         {alreadyQueued ? (
                           <button
@@ -1184,18 +1250,6 @@ export function DiscoverView({
                             <ListPlus className="w-3.5 h-3.5" />
                             Add to Queue
                           </button>
-                        )}
-
-                        {lead.sourceUrl && (
-                          <a
-                            href={sanitizeSafeHttpUrl(lead.sourceUrl)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            title="View original posting"
-                            className="p-1.5 text-[#71717A] hover:text-[#18181B] border border-[#E4E4E7] rounded-md"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
                         )}
 
                         {onFlagLead && (

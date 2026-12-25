@@ -1,0 +1,298 @@
+import fs from 'fs';
+import {
+  classifyAndRankCompanyEmails,
+  extractContactsFromHtmlOrText,
+} from './geminiClient.ts';
+import { getPersistentBrowserContext } from './browserAgentService.ts';
+import { resolveCompanyDomainAndCrawl } from './jobScraperService.ts';
+import { normalizeAccountEmail, resolveUserSubPath } from './userIsolation.ts';
+
+export type KolkataZoneId = 'all' | 'sector_v' | 'park_street' | 'dalhousie' | 'kasba';
+
+export interface KolkataZoneSpec {
+  id: Exclude<KolkataZoneId, 'all'>;
+  label: string;
+  hubQuery: string;
+  description: string;
+}
+
+export const KOLKATA_ZONES: KolkataZoneSpec[] = [
+  {
+    id: 'sector_v',
+    label: 'Salt Lake Sector V & New Town',
+    hubQuery: 'Salt Lake Sector V New Town Kolkata',
+    description: 'IT, BPO, SaaS & Support Hubs',
+  },
+  {
+    id: 'park_street',
+    label: 'Park Street & Camac Street',
+    hubQuery: 'Park Street Camac Street Shakespeare Sarani Kolkata',
+    description: 'Corporate & Consultancy Offices',
+  },
+  {
+    id: 'dalhousie',
+    label: 'Dalhousie / BBD Bagh & Esplanade',
+    hubQuery: 'Dalhousie BBD Bagh Esplanade Kolkata',
+    description: 'Finance, Admin & Operations',
+  },
+  {
+    id: 'kasba',
+    label: 'Kasba, Ballygunge & EM Bypass',
+    hubQuery: 'Kasba Ballygunge EM Bypass Kolkata',
+    description: 'Commercial & Service Hubs',
+  },
+];
+
+export interface LiveMapsOfficeRow {
+  id: string;
+  zoneId: string;
+  zoneLabel: string;
+  company: string;
+  address: string;
+  website: string;
+  phone: string;
+  hrEmail: string;
+  mapsUrl: string;
+  extractedAt: string;
+}
+
+function getMapsStorePath(accountEmail?: string | null): string {
+  return resolveUserSubPath(accountEmail, 'maps-offices.json');
+}
+
+export function loadSavedMapsOffices(accountEmail?: string | null): LiveMapsOfficeRow[] {
+  try {
+    const file = getMapsStorePath(accountEmail);
+    if (!fs.existsSync(file)) return [];
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveMapsOffices(accountEmail: string | null | undefined, rows: LiveMapsOfficeRow[]): void {
+  try {
+    const file = getMapsStorePath(accountEmail);
+    fs.writeFileSync(file, JSON.stringify(rows.slice(0, 200), null, 2), 'utf8');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearSavedMapsOffices(accountEmail?: string | null): { cleared: boolean } {
+  saveMapsOffices(accountEmail, []);
+  return { cleared: true };
+}
+
+export function formatMapsOfficesCsv(accountEmail?: string | null): {
+  filename: string;
+  content: string;
+} {
+  const rows = loadSavedMapsOffices(accountEmail);
+  const esc = (v: string) => `"${String(v || '').replace(/"/g, '""')}"`;
+  const header = ['#', 'Zone', 'Company', 'Address', 'Website', 'Phone', 'HR Email', 'Google Maps Link', 'Extracted At'];
+  const lines = [
+    header.map(esc).join(','),
+    ...rows.map((r, i) =>
+      [
+        String(i + 1),
+        r.zoneLabel,
+        r.company,
+        r.address,
+        r.website,
+        r.phone,
+        r.hrEmail,
+        r.mapsUrl,
+        r.extractedAt,
+      ]
+        .map(esc)
+        .join(',')
+    ),
+  ];
+  return {
+    filename: `kolkata-offices-${new Date().toISOString().slice(0, 10)}.csv`,
+    content: lines.join('\r\n'),
+  };
+}
+
+export async function runLiveKolkataMapsScrape(params: {
+  roleQuery: string;
+  zoneId: KolkataZoneId;
+  accountEmail?: string;
+  maxPerZone?: number;
+  signal?: AbortSignal;
+  onProgress: (info: {
+    phase: string;
+    zoneLabel: string;
+    currentOffice: string;
+    completedCount: number;
+    totalCount: number;
+    etaSeconds: number;
+  }) => void;
+  onRow: (row: LiveMapsOfficeRow) => void;
+}): Promise<LiveMapsOfficeRow[]> {
+  const cleanEmail = normalizeAccountEmail(params.accountEmail) || undefined;
+  const zones =
+    params.zoneId === 'all'
+      ? KOLKATA_ZONES
+      : KOLKATA_ZONES.filter((z) => z.id === params.zoneId);
+  const maxPerZone = Math.max(2, Math.min(8, params.maxPerZone ?? 5));
+  const roleTerm = (params.roleQuery || 'IT BPO Corporate Office').trim();
+
+  const existing = loadSavedMapsOffices(cleanEmail);
+  const rowMap = new Map<string, LiveMapsOfficeRow>();
+  for (const r of existing) {
+    rowMap.set(r.id, r);
+  }
+
+  const collected: LiveMapsOfficeRow[] = [];
+  const totalEstimated = zones.length * maxPerZone;
+  let completed = 0;
+  const startedAt = Date.now();
+
+  const computeEta = (done: number, total: number) => {
+    if (done <= 0) return total * 5;
+    const elapsedSec = (Date.now() - startedAt) / 1000;
+    const perItem = elapsedSec / done;
+    return Math.max(0, Math.round(perItem * Math.max(0, total - done)));
+  };
+
+  let ctx: Awaited<ReturnType<typeof getPersistentBrowserContext>> | null = null;
+  try {
+    ctx = await getPersistentBrowserContext(cleanEmail);
+  } catch {
+    ctx = null;
+  }
+
+  const page = ctx ? await ctx.newPage() : null;
+
+  try {
+    for (const zone of zones) {
+      if (params.signal?.aborted) break;
+
+      const query = `${roleTerm} office in ${zone.hubQuery}`;
+      params.onProgress({
+        phase: `Scanning ${zone.label}`,
+        zoneLabel: zone.label,
+        currentOffice: `Opening Google Maps for ${zone.label}...`,
+        completedCount: completed,
+        totalCount: totalEstimated,
+        etaSeconds: computeEta(completed, totalEstimated),
+      });
+
+      if (page) {
+        try {
+          await page.goto(
+            `https://www.google.com/maps/search/${encodeURIComponent(query)}`,
+            { waitUntil: 'domcontentloaded', timeout: 14000 }
+          );
+          await page.waitForTimeout(2200);
+
+          const cards = page.locator('a.hfpxzc');
+          const count = Math.min(maxPerZone, await cards.count().catch(() => 0));
+
+          for (let i = 0; i < count; i++) {
+            if (params.signal?.aborted) break;
+            const card = cards.nth(i);
+            const ariaName = ((await card.getAttribute('aria-label').catch(() => '')) || '').trim();
+            const href = ((await card.getAttribute('href').catch(() => '')) || '').trim();
+            if (!ariaName) continue;
+
+            params.onProgress({
+              phase: `Extracting ${zone.label}`,
+              zoneLabel: zone.label,
+              currentOffice: ariaName,
+              completedCount: completed,
+              totalCount: totalEstimated,
+              etaSeconds: computeEta(completed, totalEstimated),
+            });
+
+            await card.click({ timeout: 3000 }).catch(() => undefined);
+            await page.waitForTimeout(1400);
+
+            const details = await page
+              .evaluate(() => {
+                const addressEl = document.querySelector('button[data-item-id="address"] .Io6YTe');
+                const phoneEl = document.querySelector('button[data-item-id^="phone:tel:"] .Io6YTe');
+                const webEl = document.querySelector('a[data-item-id="authority"]') as HTMLAnchorElement | null;
+                return {
+                  address: (addressEl?.textContent || '').trim(),
+                  phone: (phoneEl?.textContent || '').trim(),
+                  website: (webEl?.href || '').trim(),
+                };
+              })
+              .catch(() => ({ address: '', phone: '', website: '' }));
+
+            let hrEmail = '';
+            let phone = details.phone;
+
+            if (details.website) {
+              try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 3200);
+                const res = await fetch(details.website, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+                if (res.ok) {
+                  const html = (await res.text()).slice(0, 180000);
+                  const extracted = extractContactsFromHtmlOrText({ html, text: html });
+                  const ranked = classifyAndRankCompanyEmails({
+                    emails: extracted.emails,
+                    companyName: ariaName,
+                    companyWebsiteUrl: details.website,
+                    scrapedFromOfficialWebsite: true,
+                  });
+                  hrEmail = ranked.bestEmail || '';
+                  if (!phone && extracted.phones[0]) phone = extracted.phones[0];
+                }
+              } catch {
+                // ignore website crawl timeout
+              }
+            } else {
+              try {
+                const resolved = await resolveCompanyDomainAndCrawl(ariaName, 2600);
+                if (resolved.emails[0]) hrEmail = resolved.emails[0];
+                if (!phone && resolved.phones[0]) phone = resolved.phones[0];
+              } catch {
+                // ignore
+              }
+            }
+
+            const row: LiveMapsOfficeRow = {
+              id: `${zone.id}::${ariaName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40)}`,
+              zoneId: zone.id,
+              zoneLabel: zone.label,
+              company: ariaName,
+              address: details.address || zone.hubQuery,
+              website: details.website,
+              phone,
+              hrEmail,
+              mapsUrl: href || `https://www.google.com/maps/search/${encodeURIComponent(`${ariaName} ${zone.hubQuery}`)}`,
+              extractedAt: new Date().toISOString(),
+            };
+
+            rowMap.set(row.id, row);
+            collected.push(row);
+            saveMapsOffices(cleanEmail, Array.from(rowMap.values()));
+            params.onRow(row);
+            completed += 1;
+          }
+        } catch {
+          // continue to next zone
+        }
+      }
+    }
+  } finally {
+    await page?.close().catch(() => undefined);
+  }
+
+  params.onProgress({
+    phase: 'Completed',
+    zoneLabel: zones.length > 1 ? 'All Kolkata Zones' : zones[0]?.label || 'Kolkata',
+    currentOffice: `Extracted ${collected.length} verified office(s)`,
+    completedCount: completed,
+    totalCount: completed,
+    etaSeconds: 0,
+  });
+
+  return collected;
+}

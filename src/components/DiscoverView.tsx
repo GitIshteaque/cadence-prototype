@@ -1126,6 +1126,18 @@ export function DiscoverView({
                       ? `Queue All (${visibleLeads.length})`
                       : `Queue ${selectedPortalFilter} (${visibleLeads.length})`}
                   </button>
+                  {visibleLeads.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={clearingAll}
+                      onClick={() => void handleClearAllResults()}
+                      title="Clear visible search results (keeps your CV skills)"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#52525B] bg-white border border-[#E4E4E7] rounded-md hover:text-[#B91C1C] hover:border-[#B91C1C]/30 whitespace-nowrap shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

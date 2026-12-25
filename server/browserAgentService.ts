@@ -880,7 +880,7 @@ async function restoreSavedOriginsIfMissing(ctx: BrowserContext, accountEmail?: 
   }
 }
 
-async function getPersistentBrowserContext(accountEmail?: string): Promise<BrowserContext> {
+export async function getPersistentBrowserContext(accountEmail?: string): Promise<BrowserContext> {
   const targetUserHash = getUserNamespaceHash(accountEmail);
 
   // If active user switched accounts, cleanly close the previous user's Chromium context first!

@@ -11,6 +11,7 @@ import {
 } from '@vis.gl/react-google-maps';
 import {
   Compass,
+  Download,
   ExternalLink,
   Flag,
   Globe,
@@ -22,6 +23,8 @@ import {
   Phone,
   Play,
   RefreshCw,
+  Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { sanitizeSafeHttpUrl, type DiscoveredJobLead } from '../types/cadence';
@@ -154,6 +157,108 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
   const [mapsPage, setMapsPage] = useState(1);
   const [mapLoadError, setMapLoadError] = useState(false);
 
+  // Live Kolkata Hub Google Maps Scraper + Excel Grid state
+  const [liveZone, setLiveZone] = useState<'all' | 'sector_v' | 'park_street' | 'dalhousie' | 'kasba'>('all');
+  const [liveScraping, setLiveScraping] = useState(false);
+  const [liveProgress, setLiveProgress] = useState<{
+    phase: string;
+    currentOffice: string;
+    completedCount: number;
+    totalCount: number;
+    etaSeconds: number;
+  } | null>(null);
+  const [liveRows, setLiveRows] = useState<
+    Array<{
+      id: string;
+      zoneId: string;
+      zoneLabel: string;
+      company: string;
+      address: string;
+      website: string;
+      phone: string;
+      hrEmail: string;
+      mapsUrl: string;
+      extractedAt: string;
+    }>
+  >([]);
+  const liveAbortRef = React.useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    fetch('/api/maps/offices')
+      .then((r) => r.json())
+      .then((json) => {
+        if (json?.ok && Array.isArray(json.data)) {
+          setLiveRows(json.data);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  async function handleStartLiveMapsScrape() {
+    if (liveScraping) return;
+    const ctrl = new AbortController();
+    liveAbortRef.current = ctrl;
+    setLiveScraping(true);
+    setLiveProgress({
+      phase: 'Starting Kolkata Hub Scraper...',
+      currentOffice: 'Launching headless Chromium for Google Maps...',
+      completedCount: 0,
+      totalCount: liveZone === 'all' ? 20 : 5,
+      etaSeconds: liveZone === 'all' ? 95 : 25,
+    });
+
+    try {
+      const q = new URLSearchParams({
+        role: roleQuery.trim() || 'IT BPO Corporate Office',
+        zone: liveZone,
+      });
+      const res = await fetch(`/api/maps/live-scrape?${q.toString()}`, { signal: ctrl.signal });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const block of parts) {
+          const lines = block.split('\n');
+          const evLine = lines.find((l) => l.startsWith('event:'));
+          const dataLine = lines.find((l) => l.startsWith('data:'));
+          if (!evLine || !dataLine) continue;
+          const ev = evLine.replace(/^event:\s*/, '').trim();
+          const payload = JSON.parse(dataLine.replace(/^data:\s*/, ''));
+          if (ev === 'progress') {
+            setLiveProgress(payload);
+          } else if (ev === 'row') {
+            setLiveRows((prev) => {
+              const filtered = prev.filter((r) => r.id !== payload.id);
+              return [payload, ...filtered];
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore abort
+    } finally {
+      setLiveScraping(false);
+      liveAbortRef.current = null;
+    }
+  }
+
+  function handleStopLiveMapsScrape() {
+    liveAbortRef.current?.abort();
+    setLiveScraping(false);
+  }
+
+  async function handleClearLiveRows() {
+    await fetch('/api/maps/offices', { method: 'DELETE' }).catch(() => undefined);
+    setLiveRows([]);
+  }
+
   const mapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
 
   useEffect(() => {
@@ -270,6 +375,142 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
           </div>
         </div>
       </form>
+
+      {/* Live Kolkata Hub Google Maps Scraper + Real-Time Excel Grid */}
+      <div className="bg-white border border-[#E4E4E7] rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#18181B]">
+              Live Kolkata Hub Scraper (Google Maps → Excel Grid)
+            </h3>
+            <p className="text-xs text-[#52525B] mt-0.5">
+              Scans Kolkata&apos;s top office zones step-by-step in Chromium, extracts Address, Website, Phone &amp; HR Email, and streams rows live below.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={liveZone}
+              disabled={liveScraping}
+              onChange={(e) => setLiveZone(e.target.value as typeof liveZone)}
+              className="px-2.5 py-1.5 text-xs bg-white border border-[#E4E4E7] rounded-md"
+            >
+              <option value="all">All 4 Kolkata Hubs (Consolidated)</option>
+              <option value="sector_v">Zone 1: Salt Lake Sector V &amp; New Town</option>
+              <option value="park_street">Zone 2: Park Street &amp; Camac Street</option>
+              <option value="dalhousie">Zone 3: Dalhousie / BBD Bagh</option>
+              <option value="kasba">Zone 4: Kasba &amp; Ballygunge</option>
+            </select>
+
+            {liveScraping ? (
+              <button
+                type="button"
+                onClick={handleStopLiveMapsScrape}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-md"
+              >
+                <Square className="w-3.5 h-3.5" />
+                Stop Scrape
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleStartLiveMapsScrape()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-md"
+              >
+                <Play className="w-3.5 h-3.5" />
+                Start Live Hub Scrape
+              </button>
+            )}
+
+            {liveRows.length > 0 && (
+              <>
+                <a
+                  href="/api/maps/offices/export"
+                  download
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download CSV ({liveRows.length})
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleClearLiveRows()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-[#71717A] border border-[#E4E4E7] rounded-md hover:text-[#B91C1C]"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {liveProgress && (
+          <div className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-1.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-[#18181B]">{liveProgress.phase}</span>
+              <span className="font-mono text-[#52525B]">
+                {liveProgress.completedCount}/{liveProgress.totalCount} offices · ETA ~{liveProgress.etaSeconds}s
+              </span>
+            </div>
+            <div className="text-[#52525B] truncate">Inspecting: {liveProgress.currentOffice}</div>
+          </div>
+        )}
+
+        {liveRows.length > 0 && (
+          <div className="border border-[#E4E4E7] rounded-md overflow-x-auto max-h-[380px] overflow-y-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead className="sticky top-0 bg-[#F8F9FA] z-10">
+                <tr className="border-b border-[#E4E4E7] text-left text-[#52525B]">
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7] w-9">#</th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Zone</th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Company</th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Address</th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Website</th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Phone</th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">HR Email</th>
+                  <th className="px-2.5 py-2 font-semibold">Maps</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liveRows.map((row, idx) => (
+                  <tr key={row.id} className="border-b border-[#E4E4E7] hover:bg-[#F8F9FA]/70">
+                    <td className="px-2.5 py-1.5 font-mono text-[#71717A] border-r border-[#E4E4E7]">{idx + 1}</td>
+                    <td className="px-2.5 py-1.5 text-[#52525B] border-r border-[#E4E4E7] whitespace-nowrap">{row.zoneLabel}</td>
+                    <td className="px-2.5 py-1.5 font-medium text-[#18181B] border-r border-[#E4E4E7] max-w-[160px] truncate" title={row.company}>{row.company}</td>
+                    <td className="px-2.5 py-1.5 text-[#52525B] border-r border-[#E4E4E7] max-w-[200px] truncate" title={row.address}>{row.address}</td>
+                    <td className="px-2.5 py-1.5 border-r border-[#E4E4E7] max-w-[150px] truncate">
+                      {row.website ? (
+                        <a href={sanitizeSafeHttpUrl(row.website)} target="_blank" rel="noopener noreferrer" className="text-[#0F172A] underline">
+                          {row.website.replace(/^https?:\/\/(www\.)?/, '')}
+                        </a>
+                      ) : '—'}
+                    </td>
+                    <td className="px-2.5 py-1.5 font-mono border-r border-[#E4E4E7] whitespace-nowrap">
+                      {row.phone ? (
+                        <a href={`tel:${row.phone.replace(/[^\d+]/g, '')}`} className="text-[#15803D] hover:underline">
+                          {row.phone}
+                        </a>
+                      ) : '—'}
+                    </td>
+                    <td className="px-2.5 py-1.5 font-mono border-r border-[#E4E4E7] max-w-[170px] truncate">
+                      {row.hrEmail ? (
+                        <a href={`mailto:${row.hrEmail}`} className="text-[#15803D] hover:underline">
+                          {row.hrEmail}
+                        </a>
+                      ) : '—'}
+                    </td>
+                    <td className="px-2.5 py-1.5 whitespace-nowrap">
+                      <a href={sanitizeSafeHttpUrl(row.mapsUrl)} target="_blank" rel="noopener noreferrer" className="text-[#0F172A] underline">
+                        Open
+                      </a>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {/* Interactive Google Map Canvas (when VITE_GOOGLE_MAPS_API_KEY is configured) or Verified Location Pin Grid */}
       {leads.length > 0 && (

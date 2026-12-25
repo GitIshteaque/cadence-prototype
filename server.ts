@@ -34,6 +34,13 @@ import {
 } from './server/emailService.ts';
 import { getScraperStatus } from './server/jobScraperService.ts';
 import {
+  clearSavedMapsOffices,
+  formatMapsOfficesCsv,
+  loadSavedMapsOffices,
+  runLiveKolkataMapsScrape,
+  type KolkataZoneId,
+} from './server/mapsLiveScraperService.ts';
+import {
   approveAgentPendingAction,
   autoConnectPortalSession,
   clearAllPortalVaultCredentials,
@@ -1217,6 +1224,77 @@ export async function createCadenceApp() {
       return clearBackendLogs(accountEmail);
     })
   );
+
+  app.get(
+    '/api/maps/offices',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      return loadSavedMapsOffices(accountEmail);
+    })
+  );
+
+  app.delete(
+    '/api/maps/offices',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      return clearSavedMapsOffices(accountEmail);
+    })
+  );
+
+  app.get('/api/maps/offices/export', (req, res) => {
+    try {
+      const accountEmail = getRequestAccountEmail(req);
+      const csv = formatMapsOfficesCsv(accountEmail);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${csv.filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(csv.content);
+    } catch (err) {
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({ ok: false, error: mapped.message, code: mapped.code });
+    }
+  });
+
+  app.get('/api/maps/live-scrape', async (req, res) => {
+    const accountEmail = getRequestAccountEmail(req);
+    const roleQuery = typeof req.query?.role === 'string' ? req.query.role : 'IT BPO Corporate Office';
+    const rawZone = typeof req.query?.zone === 'string' ? req.query.zone : 'all';
+    const zoneId: KolkataZoneId =
+      rawZone === 'sector_v' || rawZone === 'park_street' || rawZone === 'dalhousie' || rawZone === 'kasba'
+        ? rawZone
+        : 'all';
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const ctrl = new AbortController();
+    req.on('close', () => ctrl.abort());
+
+    const sendEvent = (event: string, data: unknown) => {
+      if (!res.writableEnded) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+
+    try {
+      await runLiveKolkataMapsScrape({
+        roleQuery,
+        zoneId,
+        accountEmail,
+        signal: ctrl.signal,
+        onProgress: (info) => sendEvent('progress', info),
+        onRow: (row) => sendEvent('row', row),
+      });
+    } catch (err) {
+      sendEvent('error', { message: err instanceof Error ? err.message : 'Live maps scrape failed.' });
+    } finally {
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
 
   if (!process.env.VERCEL && process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

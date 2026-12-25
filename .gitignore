@@ -11,4 +11,8 @@ coverage/
 .cadence-user-data/
 cadence.zip
 desktop.ini
+android/.gradle/
+android/app/build/
+android/.idea/
+android/local.properties
 

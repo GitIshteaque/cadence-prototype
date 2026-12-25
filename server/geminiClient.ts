@@ -1813,6 +1813,10 @@ export function getLlmSettingsSummary(): LlmSettingsSummary {
 }
 
 function persistEnvUpdates(updates: Record<string, string>): void {
+  // Vercel Serverless has a read-only /var/task filesystem; keep updates in process.env only
+  if (process.env.VERCEL === '1') {
+    return;
+  }
   const envPath = path.resolve(process.cwd(), '.env');
   let lines: string[] = [];
   try {

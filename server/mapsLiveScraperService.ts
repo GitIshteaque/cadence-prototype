@@ -174,17 +174,36 @@ export async function runLiveKolkataMapsScrape(params: {
     params.zoneId === 'all'
       ? KOLKATA_ZONES
       : KOLKATA_ZONES.filter((z) => z.id === params.zoneId);
-  const maxPerZone = Math.max(2, Math.min(8, params.maxPerZone ?? 5));
-  const roleTerm = (params.roleQuery || 'IT BPO Corporate Office').trim();
+  const MAX_TOTAL_ROWS = 15;
+  const MIN_TARGET_ROWS = 5;
+  const cleanRole = (params.roleQuery || 'Customer Support Executive')
+    .replace(/[^a-zA-Z0-9\s/-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  const keywordVariants = Array.from(
+    new Set(
+      [
+        cleanRole,
+        `${cleanRole.split(/\s+/).slice(0, 2).join(' ')} Office`,
+        'IT BPO Corporate Office',
+        'Customer Support Center',
+      ]
+        .map((k) => k.trim())
+        .filter((k) => k.length >= 3)
+    )
+  );
 
   const existing = loadSavedMapsOffices(cleanEmail);
   const rowMap = new Map<string, LiveMapsOfficeRow>();
+  const seenCompanies = new Set<string>();
+  const seenDomains = new Set<string>();
   for (const r of existing) {
     rowMap.set(r.id, r);
   }
 
   const collected: LiveMapsOfficeRow[] = [];
-  const totalEstimated = zones.length * maxPerZone;
+  const totalEstimated = MAX_TOTAL_ROWS;
   let completed = 0;
   const startedAt = Date.now();
 
@@ -232,46 +251,63 @@ export async function runLiveKolkataMapsScrape(params: {
   });
 
   try {
-    for (const zone of zones) {
-      if (params.signal?.aborted) break;
+    for (const kw of keywordVariants) {
+      if (params.signal?.aborted || collected.length >= MAX_TOTAL_ROWS) break;
+      if (kw !== keywordVariants[0] && collected.length >= MIN_TARGET_ROWS && zones.length > 1) break;
 
-      const query = `${roleTerm} office in ${zone.hubQuery}`;
-      params.onProgress({
-        phase: `Scanning ${zone.label}`,
-        zoneLabel: zone.label,
-        currentOffice: `Opening Google Maps for ${zone.label}...`,
-        completedCount: completed,
-        totalCount: totalEstimated,
-        etaSeconds: computeEta(completed, totalEstimated),
-      });
+      for (const zone of zones) {
+        if (params.signal?.aborted || collected.length >= MAX_TOTAL_ROWS) break;
 
-      try {
-        await page.goto(
-          `https://www.google.com/maps/search/${encodeURIComponent(query)}`,
-          { waitUntil: 'domcontentloaded', timeout: 15000 }
-        );
-        await page.waitForTimeout(2800);
-
-        const cards = page.locator('a.hfpxzc');
-        const count = Math.min(maxPerZone, await cards.count().catch(() => 0));
-        const zoneShot = await captureMapsScreenshot(page);
-
+        const query = `${kw} in ${zone.hubQuery}`;
         params.onProgress({
-          phase: `Found ${count} offices in ${zone.label}`,
+          phase: `Deep Scanning ${zone.label} (${kw})`,
           zoneLabel: zone.label,
-          currentOffice: count > 0 ? `Starting extraction in ${zone.label}...` : `No cards found in ${zone.label}`,
+          currentOffice: `Zooming into ${zone.label}...`,
           completedCount: completed,
           totalCount: totalEstimated,
           etaSeconds: computeEta(completed, totalEstimated),
-          screenshotDataUrl: zoneShot,
         });
 
-        for (let i = 0; i < count; i++) {
-          if (params.signal?.aborted) break;
-          const card = cards.nth(i);
-          const ariaName = ((await card.getAttribute('aria-label').catch(() => '')) || '').trim();
-          const href = ((await card.getAttribute('href').catch(() => '')) || '').trim();
-          if (!ariaName) continue;
+        try {
+          await page.goto(
+            `https://www.google.com/maps/search/${encodeURIComponent(query)}`,
+            { waitUntil: 'domcontentloaded', timeout: 15000 }
+          );
+          await page.waitForTimeout(2400);
+
+          // Zoom in to focus tightly on this Kolkata office hub, then scroll feed to load up to 15-20 cards
+          await page.locator('button[aria-label="Zoom in"]').first().click({ timeout: 1500 }).catch(() => undefined);
+          await page.waitForTimeout(900);
+          const feed = page.locator('div[role="feed"]').first();
+          for (let s = 0; s < 3; s++) {
+            await feed.evaluate((el) => el.scrollBy(0, 1100)).catch(() => undefined);
+            await page.waitForTimeout(700);
+          }
+
+          const cards = page.locator('a.hfpxzc');
+          const count = Math.min(20, await cards.count().catch(() => 0));
+          const zoneShot = await captureMapsScreenshot(page);
+
+          params.onProgress({
+            phase: `Found ${count} places in ${zone.label}`,
+            zoneLabel: zone.label,
+            currentOffice: count > 0 ? `Verifying offices in ${zone.label}...` : `No cards found in ${zone.label}`,
+            completedCount: completed,
+            totalCount: totalEstimated,
+            etaSeconds: computeEta(completed, totalEstimated),
+            screenshotDataUrl: zoneShot,
+          });
+
+          for (let i = 0; i < count; i++) {
+            if (params.signal?.aborted || collected.length >= MAX_TOTAL_ROWS) break;
+            const card = cards.nth(i);
+            const ariaName = ((await card.getAttribute('aria-label').catch(() => '')) || '').trim();
+            const href = ((await card.getAttribute('href').catch(() => '')) || '').trim();
+            if (!ariaName) continue;
+
+            const normComp = ariaName.toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (!normComp || seenCompanies.has(normComp)) continue;
+            seenCompanies.add(normComp);
 
           await card.click({ timeout: 3500 }).catch(() => undefined);
           await page.waitForTimeout(1500);
@@ -366,9 +402,19 @@ export async function runLiveKolkataMapsScrape(params: {
           }
 
           // Strict genuinity check: require an official website (either from Google Maps or verified domain crawl)
-          // and reject low-rated unverified listings (< 3.0 stars with < 3 reviews)
+          // and reject low-rated unverified listings (< 3.0 stars with < 5 reviews)
           if (!details.website) continue;
           if (details.rating > 0 && details.rating < 3.0 && details.reviewCount < 5) continue;
+
+          // Deduplicate by website domain as well
+          let webHost = '';
+          try {
+            webHost = new URL(details.website).hostname.toLowerCase().replace(/^www\./, '');
+          } catch {
+            webHost = '';
+          }
+          if (webHost && seenDomains.has(webHost)) continue;
+          if (webHost) seenDomains.add(webHost);
 
           let genuinityScore = 35;
           if (details.website) genuinityScore += 25;
@@ -413,6 +459,7 @@ export async function runLiveKolkataMapsScrape(params: {
         }
       } catch {
         // continue to next zone
+      }
       }
     }
   } finally {
@@ -509,8 +556,8 @@ export function startBackgroundMapsScrape(params: {
     zoneLabel: params.zoneId === 'all' ? 'All Kolkata Zones' : params.zoneId,
     currentOffice: 'Launching Chromium for Google Maps...',
     completedCount: 0,
-    totalCount: (params.zoneId === 'all' ? 4 : 1) * (params.maxPerZone ?? 5),
-    etaSeconds: (params.zoneId === 'all' ? 4 : 1) * 25,
+    totalCount: 15,
+    etaSeconds: 45,
     screenshotDataUrl: '',
     rows: initialRows,
     error: '',

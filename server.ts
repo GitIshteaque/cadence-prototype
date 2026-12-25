@@ -35,6 +35,7 @@ import {
 import { getScraperStatus } from './server/jobScraperService.ts';
 import {
   clearSavedMapsOffices,
+  deleteSavedMapsOffice,
   formatMapsOfficesCsv,
   getBackgroundMapsScrapeStatus,
   loadSavedMapsOffices,
@@ -1241,6 +1242,15 @@ export async function createCadenceApp() {
     wrapStage(async (req) => {
       const accountEmail = getRequestAccountEmail(req);
       return clearSavedMapsOffices(accountEmail);
+    })
+  );
+
+  app.delete(
+    '/api/maps/offices/:id',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      const id = decodeURIComponent(String(req.params?.id || ''));
+      return deleteSavedMapsOffice(accountEmail, id);
     })
   );
 

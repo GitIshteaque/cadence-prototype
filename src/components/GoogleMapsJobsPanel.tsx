@@ -19,6 +19,8 @@ import {
   Loader2,
   Mail,
   MapPin,
+  Maximize2,
+  Minimize2,
   Navigation,
   Phone,
   Play,
@@ -162,6 +164,7 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
   // Live Kolkata Hub Google Maps Scraper + Excel Grid state
   const [liveZone, setLiveZone] = useState<'all' | 'sector_v' | 'park_street' | 'dalhousie' | 'kasba'>('all');
   const [liveScraping, setLiveScraping] = useState(false);
+  const [expandPreview, setExpandPreview] = useState(false);
   const [liveProgress, setLiveProgress] = useState<{
     phase: string;
     currentOffice: string;
@@ -180,6 +183,10 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
       website: string;
       phone: string;
       hrEmail: string;
+      rating?: number;
+      reviewCount?: number;
+      genuinityScore?: number;
+      verificationBadge?: string;
       mapsUrl: string;
       extractedAt: string;
     }>
@@ -300,6 +307,15 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
     setLiveRows([]);
     setLiveProgress(null);
     onSyncLiveRowsToLeads?.([]);
+  }
+
+  async function handleDeleteLiveRow(rowId: string) {
+    setLiveRows((prev) => {
+      const next = prev.filter((r) => r.id !== rowId);
+      syncRowsToParent(next);
+      return next;
+    });
+    await fetch(`/api/maps/offices/${encodeURIComponent(rowId)}`, { method: 'DELETE' }).catch(() => undefined);
   }
 
   const mapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
@@ -497,11 +513,19 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
             </div>
             <div className="text-[#52525B] truncate">Inspecting: {liveProgress.currentOffice}</div>
             {liveProgress.screenshotDataUrl && (
-              <div className="border border-[#E4E4E7] rounded overflow-hidden bg-black">
+              <div className="border border-[#E4E4E7] rounded overflow-hidden bg-black relative">
+                <button
+                  type="button"
+                  onClick={() => setExpandPreview((v) => !v)}
+                  className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-black/75 text-white border border-white/20 rounded hover:bg-black"
+                >
+                  {expandPreview ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                  {expandPreview ? 'Compact View' : 'Maximize Screen'}
+                </button>
                 <img
                   src={liveProgress.screenshotDataUrl}
                   alt="Live Chromium Google Maps View"
-                  className="w-full max-h-[260px] object-contain"
+                  className={`w-full object-contain transition-all ${expandPreview ? 'h-[620px]' : 'h-[400px]'}`}
                 />
               </div>
             )}
@@ -516,11 +540,12 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7] w-9">#</th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Zone</th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Company</th>
+                  <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Verified</th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Address</th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Website</th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">Phone</th>
                   <th className="px-2.5 py-2 font-semibold border-r border-[#E4E4E7]">HR Email</th>
-                  <th className="px-2.5 py-2 font-semibold">Maps</th>
+                  <th className="px-2.5 py-2 font-semibold">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -529,6 +554,11 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
                     <td className="px-2.5 py-1.5 font-mono text-[#71717A] border-r border-[#E4E4E7]">{idx + 1}</td>
                     <td className="px-2.5 py-1.5 text-[#52525B] border-r border-[#E4E4E7] whitespace-nowrap">{row.zoneLabel}</td>
                     <td className="px-2.5 py-1.5 font-medium text-[#18181B] border-r border-[#E4E4E7] max-w-[160px] truncate" title={row.company}>{row.company}</td>
+                    <td className="px-2.5 py-1.5 border-r border-[#E4E4E7] whitespace-nowrap">
+                      <span className="text-[#15803D] font-medium">
+                        {row.verificationBadge || (row.genuinityScore ? `${row.genuinityScore}/100` : 'Verified')}
+                      </span>
+                    </td>
                     <td className="px-2.5 py-1.5 text-[#52525B] border-r border-[#E4E4E7] max-w-[200px] truncate" title={row.address}>{row.address}</td>
                     <td className="px-2.5 py-1.5 border-r border-[#E4E4E7] max-w-[150px] truncate">
                       {row.website ? (
@@ -552,9 +582,19 @@ export const GoogleMapsJobsPanel: React.FC<GoogleMapsJobsPanelProps> = ({
                       ) : '—'}
                     </td>
                     <td className="px-2.5 py-1.5 whitespace-nowrap">
-                      <a href={sanitizeSafeHttpUrl(row.mapsUrl)} target="_blank" rel="noopener noreferrer" className="text-[#0F172A] underline">
-                        Open
-                      </a>
+                      <div className="flex items-center gap-2">
+                        <a href={sanitizeSafeHttpUrl(row.mapsUrl)} target="_blank" rel="noopener noreferrer" className="text-[#0F172A] underline">
+                          Open
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteLiveRow(row.id)}
+                          title="Delete row"
+                          className="text-[#71717A] hover:text-[#B91C1C]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

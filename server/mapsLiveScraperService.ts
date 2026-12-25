@@ -53,6 +53,10 @@ export interface LiveMapsOfficeRow {
   website: string;
   phone: string;
   hrEmail: string;
+  rating?: number;
+  reviewCount?: number;
+  genuinityScore?: number;
+  verificationBadge?: string;
   mapsUrl: string;
   extractedAt: string;
 }
@@ -86,13 +90,32 @@ export function clearSavedMapsOffices(accountEmail?: string | null): { cleared: 
   return { cleared: true };
 }
 
+export function deleteSavedMapsOffice(accountEmail: string | null | undefined, rowId: string): LiveMapsOfficeRow[] {
+  const next = loadSavedMapsOffices(accountEmail).filter((r) => r.id !== rowId);
+  saveMapsOffices(accountEmail, next);
+  return next;
+}
+
 export function formatMapsOfficesCsv(accountEmail?: string | null): {
   filename: string;
   content: string;
 } {
   const rows = loadSavedMapsOffices(accountEmail);
   const esc = (v: string) => `"${String(v || '').replace(/"/g, '""')}"`;
-  const header = ['#', 'Zone', 'Company', 'Address', 'Website', 'Phone', 'HR Email', 'Google Maps Link', 'Extracted At'];
+  const header = [
+    '#',
+    'Zone',
+    'Company',
+    'Rating',
+    'Reviews',
+    'Genuinity',
+    'Address',
+    'Website',
+    'Phone',
+    'HR Email',
+    'Google Maps Link',
+    'Extracted At',
+  ];
   const lines = [
     header.map(esc).join(','),
     ...rows.map((r, i) =>
@@ -100,6 +123,9 @@ export function formatMapsOfficesCsv(accountEmail?: string | null): {
         String(i + 1),
         r.zoneLabel,
         r.company,
+        r.rating ? `${r.rating}` : '',
+        r.reviewCount ? `${r.reviewCount}` : '',
+        r.verificationBadge || (r.genuinityScore ? `${r.genuinityScore}/100` : ''),
         r.address,
         r.website,
         r.phone,
@@ -266,23 +292,51 @@ export async function runLiveKolkataMapsScrape(params: {
               const addressEl = document.querySelector('button[data-item-id="address"] .Io6YTe');
               const phoneEl = document.querySelector('button[data-item-id^="phone:tel:"] .Io6YTe');
               const webEl = document.querySelector('a[data-item-id="authority"]') as HTMLAnchorElement | null;
+              const ratingEl = document.querySelector('div.F7nice span[aria-hidden="true"]');
+              const reviewsEl = document.querySelector('div.F7nice span[aria-label*="review" i]');
+              const bodyText = (document.body.innerText || '').slice(0, 3000);
+              const ratingNum = parseFloat((ratingEl?.textContent || '').replace(/[^\d.]/g, '')) || 0;
+              const revRaw = (reviewsEl?.getAttribute('aria-label') || reviewsEl?.textContent || '').replace(/[^\d]/g, '');
+              const reviewNum = parseInt(revRaw, 10) || 0;
+              const isClosed = /\bpermanently closed\b/i.test(bodyText);
+              const isClaimed = !/\bclaim this business\b/i.test(bodyText);
               return {
                 address: (addressEl?.textContent || '').trim(),
                 phone: (phoneEl?.textContent || '').trim(),
                 website: (webEl?.href || '').trim(),
+                rating: ratingNum,
+                reviewCount: reviewNum,
+                isClosed,
+                isClaimed,
               };
             })
-            .catch(() => ({ address: '', phone: '', website: '' }));
+            .catch(() => ({
+              address: '',
+              phone: '',
+              website: '',
+              rating: 0,
+              reviewCount: 0,
+              isClosed: false,
+              isClaimed: true,
+            }));
 
+          // Multi-faceted genuinity gate:
+          // 1. Skip permanently closed businesses or obvious coworking/retail-store noise
+          if (details.isClosed) continue;
+          if (/\b(airtel store|jio store|vi store|coworking|regus)\b/i.test(ariaName) && !details.website) continue;
+
+          // 2. Verify official website reachability (website is mandatory for genuinity unless high-review verified brand)
+          let websiteReachable = false;
           let hrEmail = '';
           let phone = details.phone;
 
           if (details.website) {
             try {
               const ctrl = new AbortController();
-              const timer = setTimeout(() => ctrl.abort(), 3200);
+              const timer = setTimeout(() => ctrl.abort(), 3500);
               const res = await fetch(details.website, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
               if (res.ok) {
+                websiteReachable = true;
                 const html = (await res.text()).slice(0, 180000);
                 const extracted = extractContactsFromHtmlOrText({ html, text: html });
                 const ranked = classifyAndRankCompanyEmails({
@@ -300,12 +354,39 @@ export async function runLiveKolkataMapsScrape(params: {
           } else {
             try {
               const resolved = await resolveCompanyDomainAndCrawl(ariaName, 2600);
+              if (resolved.websiteUrl) {
+                details.website = resolved.websiteUrl;
+                websiteReachable = true;
+              }
               if (resolved.emails[0]) hrEmail = resolved.emails[0];
               if (!phone && resolved.phones[0]) phone = resolved.phones[0];
             } catch {
               // ignore
             }
           }
+
+          // Strict genuinity check: require an official website (either from Google Maps or verified domain crawl)
+          // and reject low-rated unverified listings (< 3.0 stars with < 3 reviews)
+          if (!details.website) continue;
+          if (details.rating > 0 && details.rating < 3.0 && details.reviewCount < 5) continue;
+
+          let genuinityScore = 35;
+          if (details.website) genuinityScore += 25;
+          if (websiteReachable) genuinityScore += 15;
+          if (details.isClaimed) genuinityScore += 10;
+          if (details.rating >= 3.8) genuinityScore += 8;
+          else if (details.rating >= 3.2) genuinityScore += 4;
+          if (details.reviewCount >= 20) genuinityScore += 7;
+          else if (details.reviewCount >= 5) genuinityScore += 4;
+          genuinityScore = Math.min(100, genuinityScore);
+
+          const verificationBadge = [
+            websiteReachable ? 'Site OK' : 'Site Listed',
+            details.rating > 0 ? `${details.rating}★` : '',
+            details.reviewCount > 0 ? `(${details.reviewCount})` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
 
           const row: LiveMapsOfficeRow = {
             id: `${zone.id}::${ariaName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40)}`,
@@ -316,6 +397,10 @@ export async function runLiveKolkataMapsScrape(params: {
             website: details.website,
             phone,
             hrEmail,
+            rating: details.rating || undefined,
+            reviewCount: details.reviewCount || undefined,
+            genuinityScore,
+            verificationBadge,
             mapsUrl: href || `https://www.google.com/maps/search/${encodeURIComponent(`${ariaName} ${zone.hubQuery}`)}`,
             extractedAt: new Date().toISOString(),
           };

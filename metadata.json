@@ -1,0 +1,6 @@
+{
+  "name": "Cadence",
+  "description": "Modular AI job search workbench for live job discovery, hard-gate fit evaluation, dual-agent CV and cover letter drafting with company research review, print-ready PDF export, interview prep, and outcome funnel tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

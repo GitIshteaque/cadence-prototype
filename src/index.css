@@ -1,0 +1,175 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #F8F9FA;
+  --color-surface: #FFFFFF;
+  --color-ink: #18181B;
+  --color-ink-muted: #52525B;
+  --color-ink-subtle: #71717A;
+  --color-hairline: #E4E4E7;
+  --color-primary: #0F172A;
+  --color-primary-hover: #1E293B;
+  --color-pass: #15803D;
+  --color-caution: #B45309;
+  --color-fail: #B91C1C;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  html.dark {
+    color-scheme: dark;
+    background-color: #0B111C;
+    color: #F4F4F5;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--color-primary);
+  }
+}
+
+/* Global Dark Mode surface & ink overrides (preserving white A4 print sheets) */
+html.dark .bg-\[\#F8F9FA\]:not(.print-only-container):not(.print-only-container *) {
+  background-color: #0B111C;
+}
+
+html.dark .bg-white:not(.print-only-container):not(.print-only-container *) {
+  background-color: #131B2A;
+}
+
+html.dark .bg-\[\#F1F5F9\]:not(.print-only-container):not(.print-only-container *) {
+  background-color: #1E293B;
+}
+
+html.dark .bg-\[\#F4F4F5\]:not(.print-only-container):not(.print-only-container *) {
+  background-color: #1E293B;
+}
+
+html.dark .border-\[\#E4E4E7\]:not(.print-only-container):not(.print-only-container *),
+html.dark .divide-\[\#E4E4E7\]:not(.print-only-container):not(.print-only-container *) > :not([hidden]) ~ :not([hidden]) {
+  border-color: #263347;
+}
+
+html.dark .text-\[\#18181B\]:not(.print-only-container):not(.print-only-container *) {
+  color: #F4F4F5;
+}
+
+html.dark .text-\[\#52525B\]:not(.print-only-container):not(.print-only-container *) {
+  color: #A1A1AA;
+}
+
+html.dark .text-\[\#71717A\]:not(.print-only-container):not(.print-only-container *) {
+  color: #94A3B8;
+}
+
+html.dark .text-\[\#0F172A\]:not(.print-only-container):not(.print-only-container *) {
+  color: #F8FAFC;
+}
+
+html.dark .bg-\[\#0F172A\]:not(.print-only-container):not(.print-only-container *) {
+  background-color: #38BDF8;
+  color: #090D16;
+}
+
+html.dark .bg-\[\#0F172A\]:hover:not(.print-only-container):not(.print-only-container *),
+html.dark .hover\:bg-\[\#1E293B\]:hover:not(.print-only-container):not(.print-only-container *) {
+  background-color: #7DD3FC;
+}
+
+html.dark .hover\:bg-\[\#F8F9FA\]:hover:not(.print-only-container):not(.print-only-container *),
+html.dark .hover\:bg-\[\#F8F9FA\]\/60:hover:not(.print-only-container):not(.print-only-container *),
+html.dark .hover\:bg-\[\#F8F9FA\]\/70:hover:not(.print-only-container):not(.print-only-container *),
+html.dark .hover\:bg-\[\#F1F5F9\]:hover:not(.print-only-container):not(.print-only-container *) {
+  background-color: #1B263B;
+}
+
+html.dark .hover\:text-\[\#18181B\]:hover:not(.print-only-container):not(.print-only-container *),
+html.dark .hover\:text-\[\#0F172A\]:hover:not(.print-only-container):not(.print-only-container *) {
+  color: #FFFFFF;
+}
+
+html.dark input:not(.print-only-container *),
+html.dark select:not(.print-only-container *),
+html.dark textarea:not(.print-only-container *) {
+  background-color: #0E1523;
+  color: #F4F4F5;
+  border-color: #263347;
+}
+
+html.dark input:focus:not(.print-only-container *),
+html.dark select:focus:not(.print-only-container *),
+html.dark textarea:focus:not(.print-only-container *) {
+  background-color: #131B2A;
+  border-color: #38BDF8;
+}
+
+html.dark .text-\[\#15803D\]:not(.print-only-container):not(.print-only-container *) {
+  color: #4ADE80;
+}
+
+html.dark .text-\[\#B45309\]:not(.print-only-container):not(.print-only-container *) {
+  color: #FBBF24;
+}
+
+html.dark .text-\[\#B91C1C\]:not(.print-only-container):not(.print-only-container *) {
+  color: #F87171;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Isolated print-ready vector PDF styles */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 15mm;
+  }
+
+  html,
+  html.dark,
+  body {
+    background: #FFFFFF !important;
+    color: #111827 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-container {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #FFFFFF !important;
+    color: #111827 !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

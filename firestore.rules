@@ -1,0 +1,314 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Hardened Primitives ---
+    function isOwner(userId) {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasValidParentWorkspace(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function isStringList(val, maxItems) {
+      return val is list &&
+        val.size() <= maxItems &&
+        (val.size() == 0 || (val[0] is string && val[0].size() <= 1000));
+    }
+
+    function isMapList(val, maxItems) {
+      return val is list &&
+        val.size() <= maxItems &&
+        (val.size() == 0 || val[0] is map);
+    }
+
+    // --- Collection 1: Private User Workspace Root (/users/{userId}) ---
+    match /users/{userId} {
+      function isValidUserWorkspace(data) {
+        return data.keys().hasAll(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+          data.keys().hasOnly(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+          data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId &&
+          data.email is string && data.email.size() <= 254 &&
+          data.displayName is string && data.displayName.size() <= 160 &&
+          data.createdAt is timestamp &&
+          data.updatedAt is timestamp;
+      }
+
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserWorkspace(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserWorkspace(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- Collection 2: Candidate Profile (/users/{userId}/profiles/{profileId}) ---
+      match /profiles/{profileId} {
+        function isValidCandidateProfile(data) {
+          return data.keys().hasAll([
+              'ownerId', 'fullName', 'headline', 'email', 'phone', 'location',
+              'portfolioUrl', 'linkedinUrl', 'summary', 'rawCvText',
+              'skills', 'experiences', 'projects', 'education', 'hardGates',
+              'createdAt', 'updatedAt'
+            ]) &&
+            data.keys().hasOnly([
+              'ownerId', 'fullName', 'headline', 'email', 'phone', 'location',
+              'portfolioUrl', 'linkedinUrl', 'summary', 'rawCvText',
+              'skills', 'experiences', 'projects', 'education', 'hardGates',
+              'createdAt', 'updatedAt'
+            ]) &&
+            data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId &&
+            data.fullName is string && data.fullName.size() <= 160 &&
+            data.headline is string && data.headline.size() <= 240 &&
+            data.email is string && data.email.size() <= 254 &&
+            data.phone is string && data.phone.size() <= 64 &&
+            data.location is string && data.location.size() <= 160 &&
+            data.portfolioUrl is string && data.portfolioUrl.size() <= 400 &&
+            data.linkedinUrl is string && data.linkedinUrl.size() <= 400 &&
+            data.summary is string && data.summary.size() <= 3000 &&
+            data.rawCvText is string && data.rawCvText.size() <= 30000 &&
+            isStringList(data.skills, 40) &&
+            isMapList(data.experiences, 20) &&
+            isMapList(data.projects, 15) &&
+            isMapList(data.education, 10) &&
+            data.hardGates is map &&
+            data.createdAt is timestamp &&
+            data.updatedAt is timestamp;
+        }
+
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(profileId) &&
+          hasValidParentWorkspace(userId);
+
+        allow list: if isOwner(userId) &&
+          resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(profileId) &&
+          isValidCandidateProfile(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(profileId) &&
+          isValidCandidateProfile(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'headline', 'email', 'phone', 'location',
+            'portfolioUrl', 'linkedinUrl', 'summary', 'rawCvText',
+            'skills', 'experiences', 'projects', 'education', 'hardGates',
+            'updatedAt'
+          ]) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(profileId) &&
+          hasValidParentWorkspace(userId);
+      }
+
+      // --- Collection 3: Job Applications (/users/{userId}/jobs/{jobId}) ---
+      match /jobs/{jobId} {
+        function isValidJobApplication(data) {
+          return data.keys().hasAll([
+              'ownerId', 'title', 'company', 'location', 'workMode', 'compensation',
+              'sourceUrl', 'sourceType', 'description', 'requirements', 'niceToHaves',
+              'stage', 'notes', 'appliedDate', 'fitScore', 'createdAt', 'updatedAt'
+            ]) &&
+            data.keys().hasOnly([
+              'ownerId', 'title', 'company', 'location', 'workMode', 'compensation',
+              'sourceUrl', 'sourceType', 'description', 'requirements', 'niceToHaves',
+              'stage', 'notes', 'appliedDate', 'fitScore',
+              'contactEmail', 'contactPhone', 'contactName',
+              'evaluation', 'tailoredPackage', 'reviewAudit', 'interviewPrep',
+              'createdAt', 'updatedAt'
+            ]) &&
+            data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId &&
+            data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
+            data.company is string && data.company.size() >= 1 && data.company.size() <= 180 &&
+            data.location is string && data.location.size() <= 180 &&
+            data.workMode is string && data.workMode in ['Remote', 'Hybrid', 'Onsite', 'Unspecified'] &&
+            data.compensation is string && data.compensation.size() <= 160 &&
+            data.sourceUrl is string && data.sourceUrl.size() <= 1000 &&
+            data.sourceType is string && data.sourceType in ['search', 'url', 'paste'] &&
+            data.description is string && data.description.size() <= 35000 &&
+            isStringList(data.requirements, 40) &&
+            isStringList(data.niceToHaves, 30) &&
+            data.stage is string && data.stage in [
+              'saved', 'evaluated', 'tailored', 'applied',
+              'screening', 'interview', 'offer', 'signed', 'rejected', 'withdrawn'
+            ] &&
+            data.notes is string && data.notes.size() <= 6000 &&
+            data.appliedDate is string && data.appliedDate.size() <= 40 &&
+            data.fitScore is number && data.fitScore >= -1 && data.fitScore <= 100 &&
+            (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 254)) &&
+            (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 64)) &&
+            (!('contactName' in data) || (data.contactName is string && data.contactName.size() <= 120)) &&
+            (!('evaluation' in data) || data.evaluation == null || data.evaluation is map) &&
+            (!('tailoredPackage' in data) || data.tailoredPackage == null || data.tailoredPackage is map) &&
+            (!('reviewAudit' in data) || data.reviewAudit == null || data.reviewAudit is map) &&
+            (!('interviewPrep' in data) || data.interviewPrep == null || data.interviewPrep is map) &&
+            data.createdAt is timestamp &&
+            data.updatedAt is timestamp;
+        }
+
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(jobId) &&
+          hasValidParentWorkspace(userId);
+
+        allow list: if isOwner(userId) &&
+          resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(jobId) &&
+          isValidJobApplication(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(jobId) &&
+          isValidJobApplication(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().stage != 'signed' &&
+          (
+            // Action 1: Update core job details, contacts & intake fields
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'company', 'location', 'workMode', 'compensation',
+              'sourceUrl', 'description', 'requirements', 'niceToHaves',
+              'contactEmail', 'contactPhone', 'contactName', 'updatedAt'
+            ]) ||
+            // Action 2: Save fit evaluation & score
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fitScore', 'evaluation', 'stage', 'updatedAt'
+            ]) ||
+            // Action 3: Save Drafter tailored CV & Cover Letter package (optionally clearing stale review)
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'tailoredPackage', 'reviewAudit', 'stage', 'updatedAt'
+            ]) ||
+            // Action 4: Save Reviewer company research & ATS audit
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'reviewAudit', 'tailoredPackage', 'updatedAt'
+            ]) ||
+            // Action 5: Save Interview Prep pack
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'interviewPrep', 'updatedAt'
+            ]) ||
+            // Action 6: Update application funnel stage, applied date, contacts, and notes
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'stage', 'appliedDate', 'notes', 'contactEmail', 'contactPhone', 'contactName', 'updatedAt'
+            ])
+          ) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(jobId) &&
+          hasValidParentWorkspace(userId);
+      }
+
+      // --- Collection 4: Workspace Settings & Saved Discovery (/users/{userId}/settings/{settingId}) ---
+      match /settings/{settingId} {
+        function isValidWorkspaceSettings(data) {
+          return data.keys().hasAll([
+              'ownerId', 'theme', 'autoSave', 'autoSaveDiscovery',
+              'whatsappNumber', 'defaultReplyToEmail', 'connectedPortals',
+              'savedDiscovery', 'createdAt', 'updatedAt'
+            ]) &&
+            data.keys().hasOnly([
+              'ownerId', 'theme', 'autoSave', 'autoSaveDiscovery',
+              'whatsappNumber', 'defaultReplyToEmail', 'connectedPortals',
+              'savedDiscovery', 'createdAt', 'updatedAt'
+            ]) &&
+            data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid && data.ownerId == userId &&
+            data.theme is string && data.theme in ['light', 'dark'] &&
+            data.autoSave is bool &&
+            data.autoSaveDiscovery is bool &&
+            data.whatsappNumber is string && data.whatsappNumber.size() <= 32 &&
+            data.defaultReplyToEmail is string && data.defaultReplyToEmail.size() <= 254 &&
+            data.connectedPortals is map &&
+            data.savedDiscovery is map &&
+            data.createdAt is timestamp &&
+            data.updatedAt is timestamp;
+        }
+
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(settingId) &&
+          hasValidParentWorkspace(userId);
+
+        allow list: if isOwner(userId) &&
+          resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(settingId) &&
+          isValidWorkspaceSettings(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(settingId) &&
+          isValidWorkspaceSettings(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme', 'autoSave', 'autoSaveDiscovery', 'whatsappNumber',
+            'defaultReplyToEmail', 'connectedPortals', 'savedDiscovery', 'updatedAt'
+          ]) &&
+          hasValidParentWorkspace(userId);
+
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(settingId) &&
+          hasValidParentWorkspace(userId);
+      }
+    }
+  }
+}

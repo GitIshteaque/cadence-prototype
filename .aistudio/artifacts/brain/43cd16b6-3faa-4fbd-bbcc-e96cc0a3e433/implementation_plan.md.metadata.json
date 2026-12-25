@@ -1,0 +1,6 @@
+{
+  "summary":  "Complete simplification and reliability overhaul plan for A&I Career Consultancy: strict per-user account isolation (fixing the 2-account Google chooser leak), simplified 6-tab layman navigation removing the Browser Agent tab, silent background 2-step auto-apply (Portal Apply + automatic HR Email with tailored CV/cover letter) with on-demand OTP popup, persistent per-user backend Discovery & Application History Log (eliminating duplicate roles like Meowtel while permitting new roles at the same company), Naukri Akamai-safe sync & live scraping, and upgraded 1-click A&I Main Browser Sync with built-in Settings login fallback.",
+  "updatedAt":  "2026-12-13T16:04:09.244114665Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

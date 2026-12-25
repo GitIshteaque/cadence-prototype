@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.cadence-browser-profile/
+.cadence-chrome-profile/
+.cadence-user-data/
+cadence.zip
+desktop.ini
+

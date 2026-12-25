@@ -1,0 +1,341 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private owner workspace record isolating authenticated user account metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "CandidateProfile": {
+      "title": "CandidateProfile",
+      "description": "Verified master candidate profile, structured CV history, and hard-gate career criteria.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "headline": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "portfolioUrl": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "linkedinUrl": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "rawCvText": {
+          "type": "string",
+          "maxLength": 30000
+        },
+        "skills": {
+          "type": "array",
+          "description": "Grouped or individual verified core skills (max 40)."
+        },
+        "experiences": {
+          "type": "array",
+          "description": "Structured work history entries (max 20)."
+        },
+        "projects": {
+          "type": "array",
+          "description": "Verified project entries (max 15)."
+        },
+        "education": {
+          "type": "array",
+          "description": "Structured education entries (max 10)."
+        },
+        "hardGates": {
+          "type": "object",
+          "description": "Non-negotiable career criteria for job evaluation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "fullName",
+        "headline",
+        "email",
+        "phone",
+        "location",
+        "portfolioUrl",
+        "linkedinUrl",
+        "summary",
+        "rawCvText",
+        "skills",
+        "experiences",
+        "projects",
+        "education",
+        "hardGates",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "Individual job posting record including fit evaluation, tailored CV/cover letter, reviewer audit, interview prep, and funnel outcome.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "workMode": {
+          "type": "string",
+          "enum": ["Remote", "Hybrid", "Onsite", "Unspecified"]
+        },
+        "compensation": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["search", "url", "paste"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 35000
+        },
+        "requirements": {
+          "type": "array",
+          "description": "Key job requirements (max 40)."
+        },
+        "niceToHaves": {
+          "type": "array",
+          "description": "Optional preferred qualifications (max 30)."
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "saved",
+            "evaluated",
+            "tailored",
+            "applied",
+            "screening",
+            "interview",
+            "offer",
+            "signed",
+            "rejected",
+            "withdrawn"
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 6000
+        },
+        "appliedDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "fitScore": {
+          "type": "number"
+        },
+        "contactEmail": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Extracted or verified company/recruiter hiring email address."
+        },
+        "contactPhone": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Extracted or verified company/recruiter phone or WhatsApp number."
+        },
+        "contactName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Extracted or verified hiring contact name."
+        },
+        "evaluation": {
+          "type": "object",
+          "description": "Hard-gate and 5-dimension fit report."
+        },
+        "tailoredPackage": {
+          "type": "object",
+          "description": "Tailored CV and Cover Letter structured content."
+        },
+        "reviewAudit": {
+          "type": "object",
+          "description": "Independent Reviewer agent audit, company research, and ATS keywords."
+        },
+        "interviewPrep": {
+          "type": "object",
+          "description": "Role-specific interview questions, talking points, and practice tracking."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "company",
+        "location",
+        "workMode",
+        "compensation",
+        "sourceUrl",
+        "sourceType",
+        "description",
+        "requirements",
+        "niceToHaves",
+        "stage",
+        "notes",
+        "appliedDate",
+        "fitScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Private user workspace preferences including appearance theme, auto-save flags, connected job portals, communication defaults, and persisted discovery research results.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "autoSave": {
+          "type": "boolean"
+        },
+        "autoSaveDiscovery": {
+          "type": "boolean"
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "defaultReplyToEmail": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "connectedPortals": {
+          "type": "object",
+          "description": "Enabled job portals (LinkedIn, Naukri, Indeed, Glassdoor, Wellfound, Remotive, Arbeitnow) and custom public career URLs."
+        },
+        "savedDiscovery": {
+          "type": "object",
+          "description": "Persisted job discovery search query, leads, and source citations so switching views never wipes research output."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "theme",
+        "autoSave",
+        "autoSaveDiscovery",
+        "whatsappNumber",
+        "defaultReplyToEmail",
+        "connectedPortals",
+        "savedDiscovery",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Root private workspace document for an authenticated user."
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/CandidateProfile" },
+      "description": "Master candidate profile and hard-gate career criteria."
+    },
+    "/users/{userId}/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/JobApplication" },
+      "description": "Job postings, fit reports, tailored CV/cover letter drafts, reviewer audits, interview prep, and outcomes."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Workspace preferences, connected job portals, communication defaults, and saved discovery research output."
+    }
+  }
+}

@@ -1,0 +1,836 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  ExternalLink,
+  Eye,
+  FileText,
+  Flag,
+  Loader2,
+  Mail,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { AutoApplyLogEntry, AutoApplyPhase, JobRunOutcome } from '../hooks/useAutoApplyEngine';
+import { pipelineApi, type MasterRunReport, type MasterRunReportJobItem } from '../lib/pipelineApi';
+import type { FlaggedJobItem, FollowUpRecord, JobApplication } from '../types/cadence';
+
+interface ApplyQueueViewProps {
+  jobs: JobApplication[];
+  queuedJobIds: string[];
+  followUpRecords: Record<string, FollowUpRecord>;
+  profileReady: boolean;
+  isAutoApplying: boolean;
+  activeJobId: string | null;
+  activePhase: AutoApplyPhase;
+  queuedRunIds: string[];
+  jobOutcomes: Record<string, JobRunOutcome>;
+  activityLog: AutoApplyLogEntry[];
+  onOpenLiveView: () => void;
+  onStartAutoApplyAll: (targetJobs: JobApplication[]) => void;
+  onStartAutoApplyOne: (job: JobApplication) => void;
+  onCancelQueuedRunJob: (jobId: string) => void;
+  onClearActivityLog: () => void;
+  onAddToQueue: (jobIds: string[]) => Promise<void>;
+  onRemoveFromQueue: (jobId: string) => Promise<void>;
+  onClearQueue: () => Promise<void>;
+  onClearAll: () => Promise<void>;
+  onMarkAppliedManual: (job: JobApplication) => Promise<void>;
+  onDeleteJob: (job: JobApplication) => Promise<void>;
+  onOpenJob: (jobId: string) => void;
+  onGoDiscover: () => void;
+  onGoProfile: () => void;
+  onRunMasterAutopilot?: () => void;
+  autopilotBusy?: boolean;
+  masterMemoryRefreshTick?: number;
+  flaggedJobs?: FlaggedJobItem[];
+  onRetryFlaggedJob?: (item: FlaggedJobItem) => Promise<void>;
+  onMarkFlaggedApplied?: (item: FlaggedJobItem) => Promise<void>;
+  onDismissFlaggedJob?: (flaggedId: string) => Promise<void>;
+  onClearFlaggedJobs?: () => Promise<void>;
+}
+
+function getSourceHost(url: string): string {
+  if (!url) return 'Direct';
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    if (host.includes('linkedin')) return 'LinkedIn';
+    if (host.includes('naukri')) return 'Naukri';
+    if (host.includes('foundit') || host.includes('monsterindia')) return 'Foundit';
+    if (host.includes('apna')) return 'Apna';
+    if (host.includes('internshala')) return 'Internshala';
+    if (host.includes('shine')) return 'Shine';
+    return host;
+  } catch {
+    return 'Portal';
+  }
+}
+
+function formatReportOutcomeLabel(outcome: MasterRunReportJobItem['outcome']): { label: string; cls: string } {
+  if (outcome === 'portal_and_email') return { label: 'Portal + HR Email', cls: 'text-[#15803D]' };
+  if (outcome === 'portal_only') return { label: 'Portal Applied', cls: 'text-[#15803D]' };
+  if (outcome === 'email_only') return { label: 'HR Email Sent', cls: 'text-[#B45309]' };
+  if (outcome === 'flagged') return { label: 'Flagged for Manual Check', cls: 'text-[#B45309]' };
+  if (outcome === 'qualification_skipped') return { label: 'Skipped (Qualification)', cls: 'text-[#B45309]' };
+  if (outcome === 'suspicion_skipped') return { label: 'Skipped (Safety Notice)', cls: 'text-[#B45309]' };
+  if (outcome === 'auto_removed') return { label: 'Dead-End Removed', cls: 'text-[#52525B]' };
+  if (outcome === 'skipped') return { label: 'Skipped', cls: 'text-[#71717A]' };
+  return { label: 'Needs Attention', cls: 'text-[#B91C1C]' };
+}
+
+export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
+  jobs,
+  queuedJobIds,
+  followUpRecords,
+  profileReady,
+  isAutoApplying,
+  activeJobId,
+  activePhase,
+  queuedRunIds,
+  jobOutcomes,
+  activityLog,
+  onOpenLiveView,
+  onStartAutoApplyAll,
+  onStartAutoApplyOne,
+  onCancelQueuedRunJob,
+  onClearActivityLog,
+  onAddToQueue,
+  onRemoveFromQueue,
+  onClearQueue,
+  onClearAll,
+  onMarkAppliedManual,
+  onDeleteJob,
+  onOpenJob,
+  onGoDiscover,
+  onGoProfile,
+  onRunMasterAutopilot,
+  autopilotBusy,
+  masterMemoryRefreshTick = 0,
+  flaggedJobs = [],
+  onRetryFlaggedJob,
+  onMarkFlaggedApplied,
+  onDismissFlaggedJob,
+  onClearFlaggedJobs,
+}) => {
+  const [lastRunReport, setLastRunReport] = useState<MasterRunReport | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
+  const [expandedShotId, setExpandedShotId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    pipelineApi
+      .getMasterAgentMemory()
+      .then(({ data }) => {
+        if (!cancelled) {
+          setLastRunReport(data.lastRunReport || null);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [masterMemoryRefreshTick, activityLog.length]);
+  const unappliedJobs = useMemo(
+    () =>
+      jobs.filter(
+        (j) =>
+          j.stage !== 'applied' &&
+          j.stage !== 'screening' &&
+          j.stage !== 'interview' &&
+          j.stage !== 'offer' &&
+          j.stage !== 'signed' &&
+          j.stage !== 'rejected' &&
+          j.stage !== 'withdrawn'
+      ),
+    [jobs]
+  );
+
+  const queuedSet = useMemo(() => new Set(queuedJobIds), [queuedJobIds]);
+
+  const queuedJobs = useMemo(() => {
+    const map = new Map(unappliedJobs.map((j) => [j.id, j]));
+    const seen = new Set<string>();
+    const out: JobApplication[] = [];
+    for (const id of queuedJobIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const job = map.get(id);
+      if (job) out.push(job);
+    }
+    return out;
+  }, [unappliedJobs, queuedJobIds]);
+
+  const otherSavedJobs = useMemo(
+    () => unappliedJobs.filter((j) => !queuedSet.has(j.id)),
+    [unappliedJobs, queuedSet]
+  );
+
+  const unqueuedForActiveRun = useMemo(
+    () =>
+      queuedJobs.filter(
+        (j) => j.id !== activeJobId && !queuedRunIds.includes(j.id)
+      ),
+    [queuedJobs, activeJobId, queuedRunIds]
+  );
+
+  const hasAnythingToClear =
+    queuedJobs.length > 0 ||
+    otherSavedJobs.length > 0 ||
+    flaggedJobs.length > 0 ||
+    activityLog.length > 0 ||
+    Object.keys(jobOutcomes).length > 0;
+
+  async function handleConfirmClearAll() {
+    if (isAutoApplying || clearingAll) return;
+    setClearingAll(true);
+    try {
+      await onClearAll();
+      setConfirmClearAll(false);
+    } finally {
+      setClearingAll(false);
+    }
+  }
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4E4E7] pb-5">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#18181B]">Apply Queue</h1>
+          <p className="text-sm text-[#52525B] mt-1">
+            Jobs waiting to be submitted. You can queue additional jobs into an active run anytime without waiting.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {hasAnythingToClear && (
+            confirmClearAll ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isAutoApplying || clearingAll}
+                  onClick={() => void handleConfirmClearAll()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-md disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  {clearingAll ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  Confirm Clear All
+                </button>
+                <button
+                  type="button"
+                  disabled={clearingAll}
+                  onClick={() => setConfirmClearAll(false)}
+                  className="px-2.5 py-2 text-xs font-medium text-[#52525B] hover:text-[#18181B] border border-[#E4E4E7] rounded-md bg-white disabled:opacity-45 whitespace-nowrap shrink-0"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isAutoApplying || clearingAll}
+                onClick={() => setConfirmClearAll(true)}
+                title="Clear queue, unapplied saved jobs, and run history while keeping Follow-Ups & Interviews"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2] border border-[#E4E4E7] rounded-md bg-white disabled:opacity-45 whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear All
+              </button>
+            )
+          )}
+          {queuedJobs.length > 0 && (
+            <button
+              type="button"
+              disabled={isAutoApplying || clearingAll}
+              onClick={() => void onClearQueue()}
+              className="px-3 py-2 text-xs font-medium text-[#52525B] hover:text-[#18181B] border border-[#E4E4E7] rounded-md bg-white disabled:opacity-45 whitespace-nowrap shrink-0"
+            >
+              Clear Queue
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={queuedJobs.length === 0 || (isAutoApplying && unqueuedForActiveRun.length === 0)}
+            onClick={() => onStartAutoApplyAll(isAutoApplying ? unqueuedForActiveRun : queuedJobs)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-md disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+          >
+            {isAutoApplying && unqueuedForActiveRun.length === 0 ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Play className="w-3.5 h-3.5" />
+            )}
+            {isAutoApplying
+              ? unqueuedForActiveRun.length > 0
+                ? `+ Queue Remaining (${unqueuedForActiveRun.length})`
+                : 'All Queued & Running...'
+              : `Auto-Apply All (${queuedJobs.length})`}
+          </button>
+        </div>
+      </div>
+
+      {/* Gentle CV readiness prompt */}
+      {!profileReady && (
+        <div className="bg-white border border-[#B45309]/30 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-[#18181B]">
+            <span className="font-semibold text-[#B45309]">Add your CV first:</span> Upload or paste your CV so A&amp;I can tailor your resume and answer portal questions accurately.
+          </div>
+          <button
+            type="button"
+            onClick={onGoProfile}
+            className="px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] rounded-md hover:bg-[#1E293B]"
+          >
+            Set Up Profile &amp; CV
+          </button>
+        </div>
+      )}
+
+      {/* Tailored Last Run Summary Report */}
+      {lastRunReport && !isAutoApplying && (
+        <section className="bg-white border border-[#E4E4E7] rounded-lg overflow-hidden">
+          <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs font-semibold text-[#18181B]">Last Run Summary Report</div>
+              <div className="text-xs text-[#52525B]">{lastRunReport.summaryHeadline}</div>
+            </div>
+            <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-[#71717A] shrink-0">
+              <span>{lastRunReport.portalConfirmedCount} portal</span>
+              <span aria-hidden="true">·</span>
+              <span>{lastRunReport.emailSentCount} email</span>
+              <span aria-hidden="true">·</span>
+              <span>{lastRunReport.qualificationSkippedCount + lastRunReport.suspicionSkippedCount} skipped</span>
+              <button
+                type="button"
+                onClick={() => setReportOpen((v) => !v)}
+                className="inline-flex items-center gap-1 font-sans text-xs font-medium text-[#18181B] hover:underline"
+              >
+                {reportOpen ? (
+                  <>
+                    Hide <ChevronUp className="w-3.5 h-3.5" />
+                  </>
+                ) : (
+                  <>
+                    Details <ChevronDown className="w-3.5 h-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {reportOpen && lastRunReport.items.length > 0 && (
+            <div className="border-t border-[#E4E4E7] divide-y divide-[#E4E4E7] max-h-60 overflow-y-auto">
+              {lastRunReport.items.map((item, idx) => {
+                const badge = formatReportOutcomeLabel(item.outcome);
+                return (
+                  <div
+                    key={`${item.jobId}-${idx}`}
+                    className="px-4 py-2.5 flex flex-wrap items-start justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-[#18181B]">{item.company}</span>
+                        <span className="text-[#71717A] truncate">{item.title}</span>
+                        <span className={`font-medium ${badge.cls}`}>· {badge.label}</span>
+                      </div>
+                      <p className="text-[11px] text-[#52525B] break-words">
+                        {item.qualificationCheck} — {item.actionsTaken}
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-mono text-[#71717A] shrink-0">
+                      {item.portal || 'Portal'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Persistent Verified Submission & Notification Log */}
+      {activityLog.length > 0 && (
+        <section className="bg-white border border-[#E4E4E7] rounded-lg overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[#E4E4E7] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#18181B]">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#15803D]" />
+              <span>Verified Application Log ({activityLog.length})</span>
+            </div>
+            <button
+              type="button"
+              onClick={onClearActivityLog}
+              className="text-[11px] text-[#71717A] hover:text-[#18181B]"
+            >
+              Clear Log
+            </button>
+          </div>
+          <div className="divide-y divide-[#E4E4E7] max-h-52 overflow-y-auto">
+            {activityLog.slice(0, 10).map((entry) => {
+              const badge =
+                entry.status === 'portal_and_email'
+                  ? { label: 'Portal Confirmed + HR Email Sent', cls: 'text-[#15803D]' }
+                  : entry.status === 'portal_only'
+                    ? { label: 'Portal Confirmed', cls: 'text-[#15803D]' }
+                    : entry.status === 'email_only'
+                      ? { label: 'HR Email Sent (Portal Bypassed)', cls: 'text-[#B45309]' }
+                      : entry.status === 'flagged'
+                        ? { label: 'Flagged for Manual Check', cls: 'text-[#B45309]' }
+                        : entry.status === 'qualification_skipped'
+                          ? { label: 'Skipped — Experience Mismatch', cls: 'text-[#B45309]' }
+                          : entry.status === 'suspicion_skipped'
+                            ? { label: 'Skipped — Safety/Suspicion Notice', cls: 'text-[#B45309]' }
+                            : entry.status === 'auto_removed'
+                              ? { label: 'Auto-Removed by Master Agent', cls: 'text-[#52525B]' }
+                              : entry.status === 'skipped'
+                                ? { label: 'Skipped', cls: 'text-[#71717A]' }
+                                : { label: 'Not Applied — Needs Attention', cls: 'text-[#B91C1C]' };
+
+              return (
+                <div
+                  key={entry.id}
+                  className="px-4 py-2.5 flex flex-wrap items-start justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[#18181B]">{entry.company}</span>
+                      <span className="text-[#71717A] truncate">{entry.title}</span>
+                      <span className={`font-medium ${badge.cls}`}>· {badge.label}</span>
+                    </div>
+                    <p className="text-[11px] text-[#52525B] break-words">{entry.message}</p>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] font-mono text-[#71717A] shrink-0">
+                    {entry.emailSent && entry.toEmail && (
+                      <span className="inline-flex items-center gap-1 text-[#15803D]">
+                        <Mail className="w-3 h-3" />
+                        {entry.toEmail}
+                      </span>
+                    )}
+                    <span>{entry.timestamp}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Main Queue List */}
+      {queuedJobs.length === 0 ? (
+        <div className="bg-white border border-[#E4E4E7] rounded-lg p-10 text-center space-y-3">
+          <div className="text-base font-semibold text-[#18181B]">Your Apply Queue is empty</div>
+          <p className="text-sm text-[#52525B] max-w-md mx-auto">
+            Find fresh jobs matched to your CV and add them here. Once queued, click Auto-Apply All and watch live as A&amp;I verifies each submission.
+          </p>
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+            {onRunMasterAutopilot && (
+              <button
+                type="button"
+                disabled={isAutoApplying || autopilotBusy}
+                onClick={onRunMasterAutopilot}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-md disabled:opacity-45"
+              >
+                {autopilotBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                {autopilotBusy ? 'Master Autopilot Finding Jobs...' : 'Run Master Autopilot'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onGoDiscover}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#18181B] border border-[#E4E4E7] hover:bg-[#F8F9FA] rounded-md"
+            >
+              <Search className="w-3.5 h-3.5" />
+              Find Fresh Jobs
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {queuedJobs.map((job, idx) => {
+            const isActive = isAutoApplying && activeJobId === job.id;
+            const runPosition = queuedRunIds.indexOf(job.id);
+            const isQueuedNext = isAutoApplying && !isActive && runPosition >= 0;
+            const rec = followUpRecords[job.id];
+            const sourceName = getSourceHost(job.sourceUrl);
+            const metaParts = [
+              job.company,
+              job.location || 'India',
+              sourceName,
+              job.compensation && job.compensation !== 'Not disclosed' ? job.compensation : null,
+            ].filter(Boolean);
+
+            return (
+              <div
+                key={job.id}
+                className={`bg-white border rounded-lg p-4 sm:p-5 transition-colors ${
+                  isActive
+                    ? 'border-[#0F172A]'
+                    : isQueuedNext
+                      ? 'border-[#15803D]/40'
+                      : 'border-[#E4E4E7]'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono tabular-nums text-[#71717A]">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <h2 className="text-sm font-semibold text-[#18181B] truncate">{job.title}</h2>
+                    </div>
+
+                    <div className="text-xs text-[#52525B] flex flex-wrap items-center gap-x-2 gap-y-1">
+                      {metaParts.map((part, i) => (
+                        <React.Fragment key={i}>
+                          {i > 0 && <span className="text-[#D4D4D8]" aria-hidden="true">·</span>}
+                          <span>{part}</span>
+                        </React.Fragment>
+                      ))}
+                    </div>
+
+                    <div className="text-xs text-[#71717A] flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className={job.tailoredPackage ? 'text-[#15803D] font-medium' : ''}>
+                        {job.tailoredPackage ? 'Tailored CV Ready' : 'CV will be tailored on apply'}
+                      </span>
+                      <span className="text-[#D4D4D8]" aria-hidden="true">·</span>
+                      <span>
+                        {rec?.portalApplied
+                          ? 'Step 1 Done (Portal Confirmed)'
+                          : 'Step 1: Portal Apply'}
+                      </span>
+                      <span className="text-[#D4D4D8]" aria-hidden="true">·</span>
+                      <span className={job.contactEmail ? 'text-[#15803D] font-medium' : ''}>
+                        {job.contactEmail ? `Step 2: Email ${job.contactEmail}` : 'Step 2: Auto-find HR Email'}
+                      </span>
+                    </div>
+
+                    {isActive && (
+                      <div className="pt-1 flex flex-wrap items-center gap-2 text-xs font-medium text-[#0F172A]">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>
+                          {activePhase === 'otp_needed'
+                            ? 'Action needed on live Chromium screen...'
+                            : activePhase === 'sending_email'
+                              ? 'Sending tailored CV & Cover Letter to HR...'
+                              : activePhase === 'finding_email'
+                                ? 'Finding HR email...'
+                                : 'Submitting application in live Chromium...'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onOpenLiveView}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border border-[#E4E4E7] rounded hover:bg-[#F8F9FA]"
+                        >
+                          <Eye className="w-3 h-3" />
+                          Watch Live
+                        </button>
+                      </div>
+                    )}
+
+                    {isQueuedNext && (
+                      <div className="pt-1 flex items-center gap-2 text-xs font-medium text-[#15803D]">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Queued Next (#{runPosition + 1} in active Auto-Apply run)</span>
+                        <button
+                          type="button"
+                          onClick={() => onCancelQueuedRunJob(job.id)}
+                          className="text-[11px] text-[#71717A] hover:text-[#B91C1C] underline"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+
+                    {!isActive && !isQueuedNext && jobOutcomes[job.id] && (
+                      <div
+                        className={`pt-1 flex items-center gap-1.5 text-xs ${
+                          jobOutcomes[job.id].status === 'failed'
+                            ? 'text-[#B91C1C]'
+                            : jobOutcomes[job.id].status === 'applied'
+                              ? 'text-[#15803D]'
+                              : jobOutcomes[job.id].status === 'qualification_skipped' ||
+                                  jobOutcomes[job.id].status === 'suspicion_skipped'
+                                ? 'text-[#B45309]'
+                                : 'text-[#71717A]'
+                        }`}
+                      >
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{jobOutcomes[job.id].reason}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isActive ? (
+                      <button
+                        type="button"
+                        onClick={onOpenLiveView}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-md"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Watch Live
+                      </button>
+                    ) : isQueuedNext ? (
+                      <button
+                        type="button"
+                        onClick={() => onCancelQueuedRunJob(job.id)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-[#15803D] border border-[#15803D]/40 rounded-md hover:bg-[#F8F9FA]"
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        Queued Next
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onStartAutoApplyOne(job)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-md"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        {isAutoApplying ? 'Queue Auto-Apply' : 'Auto-Apply'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenJob(job.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      CV &amp; Letter
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isActive}
+                      onClick={() => void onMarkAppliedManual(job)}
+                      title="Already applied? Move directly to Follow-Ups"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#15803D] border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA] disabled:opacity-45"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Mark Applied
+                    </button>
+                    {job.sourceUrl && (
+                      <a
+                        href={job.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open original job posting"
+                        className="p-1.5 text-[#71717A] hover:text-[#18181B] border border-[#E4E4E7] rounded-md"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isActive}
+                      onClick={() => void onRemoveFromQueue(job.id)}
+                      title="Remove from queue"
+                      className="p-1.5 text-[#71717A] hover:text-[#B91C1C] border border-[#E4E4E7] rounded-md disabled:opacity-45"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Flagged for Manual Check (Hands-Free Errors / External Websites / Captchas) */}
+      {flaggedJobs.length > 0 && (
+        <section className="bg-white border border-[#B45309]/40 rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#E4E4E7] flex flex-wrap items-center justify-between gap-2 bg-[#FEF3C7]/40 dark:bg-[#451A03]/30">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#18181B]">
+              <Flag className="w-3.5 h-3.5 text-[#B45309]" />
+              <span>Flagged for Manual Check ({flaggedJobs.length})</span>
+              <span className="font-normal text-[#52525B] hidden sm:inline">
+                · Auto-Apply skipped past these automatically so your queue kept running.
+              </span>
+            </div>
+            {onClearFlaggedJobs && (
+              <button
+                type="button"
+                onClick={() => void onClearFlaggedJobs()}
+                className="text-[11px] text-[#71717A] hover:text-[#18181B]"
+              >
+                Clear Flagged
+              </button>
+            )}
+          </div>
+
+          <div className="divide-y divide-[#E4E4E7]">
+            {flaggedJobs.map((item) => {
+              const shotOpen = expandedShotId === item.id;
+              return (
+                <div key={item.id} className="px-4 py-3.5 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-[#18181B]">{item.company}</span>
+                        <span className="text-[#D4D4D8]" aria-hidden="true">·</span>
+                        <span className="text-xs font-medium text-[#52525B] truncate">{item.title}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#71717A]">
+                        <span>{item.portal || getSourceHost(item.sourceUrl)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.location || 'India'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono">
+                          {new Date(item.flaggedAt).toLocaleString('en-IN', {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#B45309] break-words">{item.reason}</p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {item.sourceUrl && (
+                        <a
+                          href={item.sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-md"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Open Job Link
+                        </a>
+                      )}
+                      {item.screenshotDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedShotId(shotOpen ? null : item.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#18181B] border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          {shotOpen ? 'Hide Capture' : 'Capture'}
+                        </button>
+                      )}
+                      {onRetryFlaggedJob && (
+                        <button
+                          type="button"
+                          disabled={isAutoApplying}
+                          onClick={() => void onRetryFlaggedJob(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#18181B] border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA] disabled:opacity-45"
+                        >
+                          <Play className="w-3 h-3" />
+                          Retry
+                        </button>
+                      )}
+                      {onMarkFlaggedApplied && (
+                        <button
+                          type="button"
+                          onClick={() => void onMarkFlaggedApplied(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#15803D] border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Mark Applied
+                        </button>
+                      )}
+                      {onDismissFlaggedJob && (
+                        <button
+                          type="button"
+                          onClick={() => void onDismissFlaggedJob(item.id)}
+                          title="Dismiss flagged job"
+                          className="p-1.5 text-[#71717A] hover:text-[#B91C1C] border border-[#E4E4E7] rounded-md"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {shotOpen && item.screenshotDataUrl && (
+                    <div className="pt-1">
+                      <img
+                        src={item.screenshotDataUrl}
+                        alt={`Last browser capture for ${item.company}`}
+                        className="max-h-64 rounded border border-[#E4E4E7] object-contain bg-[#0B111C]"
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Saved Jobs Not Yet in Queue */}
+      {otherSavedJobs.length > 0 && (
+        <section className="pt-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-[#18181B]">
+                Saved Jobs Ready to Queue ({otherSavedJobs.length})
+              </h2>
+              <p className="text-xs text-[#71717A]">
+                Roles you saved earlier that are not in the auto-apply queue yet.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void onAddToQueue(otherSavedJobs.map((j) => j.id))}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] border border-[#E4E4E7] rounded-md bg-white hover:bg-[#F8F9FA]"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Queue All ({otherSavedJobs.length})
+            </button>
+          </div>
+
+          <div className="bg-white border border-[#E4E4E7] rounded-lg divide-y divide-[#E4E4E7]">
+            {otherSavedJobs.map((job) => (
+              <div
+                key={job.id}
+                className="px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[#18181B] truncate">{job.title}</div>
+                  <div className="text-xs text-[#71717A] truncate">
+                    {job.company} · {job.location || 'India'} · {getSourceHost(job.sourceUrl)}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void onAddToQueue([job.id])}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#18181B] border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add to Queue
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenJob(job.id)}
+                    className="px-2.5 py-1.5 text-xs font-medium text-[#52525B] hover:text-[#18181B] border border-[#E4E4E7] rounded-md"
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteJob(job)}
+                    title="Delete saved job"
+                    className="p-1.5 text-[#71717A] hover:text-[#B91C1C]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};

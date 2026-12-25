@@ -731,6 +731,21 @@ export function startBackgroundMapsScrape(params: {
   return state;
 }
 
+function sanitizeEntryRole(raw?: string): string {
+  const cleaned = String(raw || '')
+    .split('|')
+    .map((part) => part.trim())
+    .filter((part) => part && !/\b(lead|manager|director|head|vp|chief)\b/i.test(part));
+  return cleaned[0] || 'Customer Support Executive';
+}
+
+function cleanDisplayCompany(raw?: string): string {
+  return String(raw || 'your organization')
+    .replace(/[\u{1F1E6}-\u{1F1FF}\uFFFD]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function generateCallPrepScript(params: {
   candidateName: string;
   candidateHeadline: string;
@@ -744,21 +759,24 @@ export function generateCallPrepScript(params: {
   emailIntro: string;
 } {
   const name = (params.candidateName || 'Candidate').trim();
-  const headline = (params.candidateHeadline || 'Customer Support & Operations Fresher').trim();
+  const role = sanitizeEntryRole(params.roleTitle || params.candidateHeadline);
   const topSkills = params.skills.filter(Boolean).slice(0, 3).join(', ') || 'Customer Support, CRM, and Communication';
-  const company = (params.company || 'your organization').trim();
-  const role = (params.roleTitle || 'entry-level support or operations').trim();
+  const company = cleanDisplayCompany(params.company);
   const loc = (params.zoneOrAddress || 'Kolkata').trim();
 
   const callIntro =
-    `Good morning/afternoon. My name is ${name}. I am a ${headline} based in Kolkata with hands-on skills in ${topSkills}. ` +
-    `I am reaching out regarding entry-level ${role} openings at ${company} (${loc}).`;
+    `Good morning/afternoon. My name is ${name}, and I am calling from Kolkata regarding entry-level ${role} opportunities at ${company}. ` +
+    `I have hands-on skills in ${topSkills}, and I am genuinely interested in joining your team and contributing right away.`;
 
   const directAsk =
-    `I have my updated CV ready to share right now. Please share the direct HR email address or let me know the walk-in / interview schedule so I can submit my profile today.`;
+    `I wanted to check if there are any current job openings or walk-in interviews available at your ${loc} office, as I would love to be considered and can send over my updated CV right away. ` +
+    `Please let me know the best HR email address or WhatsApp number so I can share my profile today.`;
 
   const emailIntro =
-    `Dear ${company} Hiring Team, I am ${name} (${headline} · ${topSkills}). I am writing to share my CV for ${role} opportunities at your ${loc} office and am available for an immediate interview.`;
+    `Dear ${company} Hiring Team,\n\n` +
+    `My name is ${name}, and I am writing to express my sincere interest in entry-level ${role} opportunities at your ${loc} office. ` +
+    `With hands-on skills in ${topSkills}, I am eager to contribute to your customer experience and operations team.\n\n` +
+    `I have attached my updated CV for your kind consideration and would be grateful for an opportunity to speak with your team.`;
 
   return { callIntro, directAsk, emailIntro };
 }

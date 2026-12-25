@@ -28,7 +28,36 @@ import {
 } from 'lucide-react';
 import type { AutoApplyLogEntry, AutoApplyPhase, JobRunOutcome } from '../hooks/useAutoApplyEngine';
 import { pipelineApi, type MasterRunReport, type MasterRunReportJobItem } from '../lib/pipelineApi';
-import type { CandidateProfile, FlaggedJobItem, FollowUpRecord, JobApplication } from '../types/cadence';
+import type {
+  CandidateProfile,
+  FlaggedJobItem,
+  FollowUpRecord,
+  JobApplication,
+  TailoredPackage,
+} from '../types/cadence';
+
+function sanitizeEntryRole(raw?: string): string {
+  const cleaned = String(raw || '')
+    .split('|')
+    .map((part) => part.trim())
+    .filter((part) => part && !/\b(lead|manager|director|head|vp|chief)\b/i.test(part));
+  return cleaned[0] || 'Customer Support Executive';
+}
+
+function cleanCompanyDisplay(raw?: string): string {
+  return String(raw || 'Company')
+    .replace(/[\u{1F1E6}-\u{1F1FF}\uFFFD]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeWhatsAppPhone(raw?: string): string {
+  const digits = String(raw || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (!digits) return '';
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.startsWith('91') && digits.length >= 12) return digits;
+  return digits.length >= 8 && !digits.startsWith('91') ? `91${digits}` : digits;
+}
 
 interface MapsOfficeLead {
   id: string;
@@ -278,11 +307,12 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
 
   const buildWhatsAppIntro = (row: MapsOfficeLead): string => {
     const name = profile?.fullName?.trim() || 'Candidate';
-    const headline = profile?.headline?.trim() || 'Customer Support & Operations Executive';
+    const role = sanitizeEntryRole(profile?.headline);
+    const company = cleanCompanyDisplay(row.company);
     const topSkills = Array.isArray(profile?.skills) ? profile.skills.slice(0, 3).join(', ') : '';
     const zone = row.zoneLabel || 'Kolkata';
     const phoneLine = profile?.phone?.trim() ? `\nContact: ${profile.phone.trim()}` : '';
-    return `Hello ${row.company} Hiring Team,\n\nMy name is ${name}. I am a ${headline} based in Kolkata${topSkills ? ` with hands-on skills in ${topSkills}` : ''}. I am reaching out regarding relevant openings at your ${zone} office and am sharing my CV here for your review.\n\nBest regards,\n${name}${phoneLine}`;
+    return `Hello ${company} Hiring Team,\n\nMy name is ${name}, and I am reaching out regarding entry-level ${role} openings at your ${zone} office. I have hands-on skills in ${topSkills || 'Customer Support and CRM'} and am genuinely interested in joining your team. I am sharing my CV here for your consideration.\n\nBest regards,\n${name}${phoneLine}`;
   };
 
   const handleDownloadOriginalCv = () => {
@@ -344,16 +374,18 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
     if (callPrepByRowId[row.id]) return callPrepByRowId[row.id];
     setPrepLoadingId(row.id);
     setMapsError(null);
+    const cleanRole = sanitizeEntryRole(profile?.headline);
+    const cleanCompany = cleanCompanyDisplay(row.company);
     try {
       const res = await fetch('/api/maps/call-prep', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           candidateName: profile?.fullName || 'Candidate',
-          candidateHeadline: profile?.headline || 'Customer Support & Operations Executive',
+          candidateHeadline: cleanRole,
           skills: Array.isArray(profile?.skills) ? profile.skills : [],
-          company: row.company,
-          roleTitle: profile?.headline || 'Customer Support Executive',
+          company: cleanCompany,
+          roleTitle: cleanRole,
           zoneOrAddress: row.zoneLabel || row.address,
         }),
       });
@@ -378,21 +410,77 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
     setEmailSendingId(row.id);
     setMapsError(null);
     try {
-      const prep = await requestCallPrep(row);
-      const customMessage =
-        prep?.emailIntro ||
-        `Hello ${row.company} Hiring Team,\n\nI am ${profile?.fullName || 'a candidate'} (${profile?.headline || 'Customer Support Executive'}). I am reaching out regarding relevant openings at your ${row.zoneLabel || 'Kolkata'} office and have attached my resume for your review.\n\nBest regards,\n${profile?.fullName || 'Candidate'}${profile?.phone ? `\n${profile.phone}` : ''}`;
+      const cleanRole = sanitizeEntryRole(profile?.headline);
+      const cleanCompany = cleanCompanyDisplay(row.company);
+      const name = profile?.fullName?.trim() || 'Candidate';
+      const topSkills = Array.isArray(profile?.skills) ? profile.skills.slice(0, 4).join(', ') : 'Customer Support & CRM';
+      const contactLine = [profile?.email, profile?.phone, profile?.location || 'Kolkata, India']
+        .filter(Boolean)
+        .join(' · ');
 
-      await pipelineApi.sendFollowUpEmail({
+      const customMessage = [
+        `Dear ${cleanCompany} Hiring Team,`,
+        `My name is ${name}, and I am writing to express my sincere interest in entry-level ${cleanRole} opportunities at your ${row.zoneLabel || 'Kolkata'} office.`,
+        `With hands-on skills in ${topSkills}, I am eager to contribute to your customer support and operations team and am available for an immediate interview or walk-in discussion.`,
+        `I have attached my updated CV for your kind review. Please let me know if there is a suitable opening where I can contribute.`,
+        `Warm regards,\n${name}${profile?.phone ? `\nPhone: ${profile.phone}` : ''}${profile?.email ? `\nEmail: ${profile.email}` : ''}${profile?.location ? `\nLocation: ${profile.location}` : ''}`,
+      ].join('\n\n');
+
+      const tailoredPackage: TailoredPackage = {
+        cv: {
+          fullName: name,
+          headline: cleanRole,
+          contactLine,
+          summary:
+            profile?.summary?.trim() ||
+            `Enthusiastic ${cleanRole} with hands-on skills in ${topSkills}, focused on delivering responsive customer support and accurate CRM handling.`,
+          skills: Array.isArray(profile?.skills) ? profile.skills : [],
+          experiences: (profile?.experiences || []).map((exp) => ({
+            role: sanitizeEntryRole(exp.role) || exp.role,
+            company: exp.company,
+            location: exp.location,
+            dates: exp.dates,
+            bullets: exp.bullets || [],
+          })),
+          projects: (profile?.projects || []).map((p) => ({
+            name: p.name,
+            context: p.roleOrContext || '',
+            dates: p.dates,
+            summary: p.description || '',
+          })),
+          education: (profile?.education || []).map((ed) => ({
+            degree: ed.degree,
+            institution: ed.institution,
+            dates: ed.dates,
+            details: ed.details,
+          })),
+        },
+        coverLetter: {
+          date: new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' }),
+          recipientLine: `Hiring Team, ${cleanCompany}`,
+          salutation: `Dear ${cleanCompany} Hiring Team,`,
+          opening: `I am writing to express my interest in entry-level ${cleanRole} opportunities at ${cleanCompany}.`,
+          bodyParagraphs: [
+            `With hands-on skills in ${topSkills}, I am eager to support your customers and operations team with reliability and care.`,
+          ],
+          closing: 'Thank you for your time and consideration. I look forward to hearing from you.',
+          signOff: `Warm regards,\n${name}`,
+        },
+        tailoringNotes: [`Direct office outreach for ${cleanCompany}`],
+        revisionCount: 1,
+        generatedAt: new Date().toISOString(),
+      };
+
+      await pipelineApi.sendEmail({
         to: row.hrEmail,
         replyTo: profile?.email || undefined,
-        subject: `Application Inquiry — ${profile?.headline || 'Customer Support Executive'} at ${row.company}`,
+        subject: `Application for ${cleanRole} — ${name}`,
         customMessage,
-        candidateName: profile?.fullName || 'Candidate',
-        candidateHeadline: profile?.headline || undefined,
-        candidatePhone: profile?.phone || undefined,
-        jobTitle: profile?.headline || 'Customer Support Executive',
-        company: row.company,
+        attachCv: true,
+        attachCoverLetter: false,
+        jobTitle: cleanRole,
+        company: cleanCompany,
+        tailoredPackage,
       });
 
       setEmailSentIds((prev) => ({ ...prev, [row.id]: true }));
@@ -689,13 +777,9 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                       const isDone = Boolean(mapsDoneByRowId[row.id]);
                       const currentStatus = callStatusByRowId[row.id] || 'Ready to Call';
                       const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
-                      const waNumber = cleanDigits.startsWith('+')
-                        ? cleanDigits.slice(1)
-                        : cleanDigits.length === 10
-                        ? `91${cleanDigits}`
-                        : cleanDigits;
+                      const waNumber = normalizeWhatsAppPhone(row.phone);
                       const waHref = waNumber
-                        ? `https://wa.me/${waNumber}?text=${encodeURIComponent(buildWhatsAppIntro(row))}`
+                        ? `https://web.whatsapp.com/send?phone=${waNumber}&text=${encodeURIComponent(buildWhatsAppIntro(row))}`
                         : '';
 
                       return (
@@ -872,13 +956,9 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                 const isDone = Boolean(mapsDoneByRowId[row.id]);
                 const currentStatus = callStatusByRowId[row.id] || 'Ready to Call';
                 const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
-                const waNumber = cleanDigits.startsWith('+')
-                  ? cleanDigits.slice(1)
-                  : cleanDigits.length === 10
-                  ? `91${cleanDigits}`
-                  : cleanDigits;
+                const waNumber = normalizeWhatsAppPhone(row.phone);
                 const waHref = waNumber
-                  ? `https://wa.me/${waNumber}?text=${encodeURIComponent(buildWhatsAppIntro(row))}`
+                  ? `https://web.whatsapp.com/send?phone=${waNumber}&text=${encodeURIComponent(buildWhatsAppIntro(row))}`
                   : '';
 
                 return (

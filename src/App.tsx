@@ -1808,6 +1808,7 @@ function ConsultancyWorkspace() {
                   onUpdateFollowUpRecord={handleUpdateFollowUpRecord}
                   onUpdateOutcome={handleUpdateOutcome}
                   onOpenJob={openJobStudio}
+                  onDeleteJob={handleDeleteJob}
                   onGoInterviews={() => setActiveView('interviews')}
                   onGoQueue={() => setActiveView('queue')}
                   onOpenLogs={() => setActiveView('logs')}

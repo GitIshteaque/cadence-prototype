@@ -779,14 +779,26 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                 Roles you saved earlier that are not in the auto-apply queue yet.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void onAddToQueue(otherSavedJobs.map((j) => j.id))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] border border-[#E4E4E7] rounded-md bg-white hover:bg-[#F8F9FA]"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Queue All ({otherSavedJobs.length})
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void Promise.all(otherSavedJobs.map((j) => onDeleteJob(j)));
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#B91C1C] border border-[#B91C1C]/30 rounded-md bg-white hover:bg-[#FEF2F2]"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear All
+              </button>
+              <button
+                type="button"
+                onClick={() => void onAddToQueue(otherSavedJobs.map((j) => j.id))}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] border border-[#E4E4E7] rounded-md bg-white hover:bg-[#F8F9FA]"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Queue All ({otherSavedJobs.length})
+              </button>
+            </div>
           </div>
 
           <div className="bg-white border border-[#E4E4E7] rounded-lg divide-y divide-[#E4E4E7]">

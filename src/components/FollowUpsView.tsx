@@ -13,6 +13,7 @@ import {
   Search,
   Send,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { pipelineApi } from '../lib/pipelineApi';
 import type {
@@ -42,6 +43,7 @@ interface FollowUpsViewProps {
     }
   ) => Promise<void>;
   onOpenJob: (jobId: string) => void;
+  onDeleteJob?: (job: JobApplication) => Promise<void>;
   onGoInterviews: () => void;
   onGoQueue: () => void;
   onOpenLogs?: () => void;
@@ -145,6 +147,7 @@ export const FollowUpsView: React.FC<FollowUpsViewProps> = ({
   onUpdateFollowUpRecord,
   onUpdateOutcome,
   onOpenJob,
+  onDeleteJob,
   onGoInterviews,
   onGoQueue,
   onOpenLogs,
@@ -573,6 +576,16 @@ export const FollowUpsView: React.FC<FollowUpsViewProps> = ({
                         >
                           Open
                         </button>
+                        {onDeleteJob && (
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteJob(job)}
+                            title="Delete record"
+                            className="p-1 text-[#71717A] hover:text-[#B91C1C]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -802,6 +815,16 @@ export const FollowUpsView: React.FC<FollowUpsViewProps> = ({
                         <ExternalLink className="w-3.5 h-3.5" />
                         Portal
                       </a>
+                    )}
+                    {onDeleteJob && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteJob(job)}
+                        className="inline-flex items-center gap-1 text-xs text-[#71717A] hover:text-[#B91C1C]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete
+                      </button>
                     )}
                   </div>
                 </div>

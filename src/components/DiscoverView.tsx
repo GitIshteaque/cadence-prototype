@@ -675,8 +675,7 @@ export function DiscoverView({
     searchedAltRoles.length > 0 ||
     skippedHistoryCount > 0 ||
     Boolean(notice) ||
-    Boolean(searchError) ||
-    keywordsQuery.trim() !== '';
+    Boolean(searchError);
 
   async function handleClearAllResults() {
     if (searching || clearingAll) return;
@@ -687,10 +686,9 @@ export function DiscoverView({
       setSearchedAltRoles([]);
       setSkippedHistoryCount(0);
       setSelectedPortalFilter('all');
-      setKeywordsQuery('');
+      // Preserve CV-aligned skills (keywordsQuery) when clearing search results
       await onUpdateSavedDiscovery({
         ...persisted,
-        keywords: '',
         leads: [],
         sources: [],
         discoveryPage: 1,

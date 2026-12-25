@@ -912,39 +912,41 @@ async function getPersistentBrowserContext(accountEmail?: string): Promise<Brows
   }
 
   contextLaunchPromise = (async () => {
+    let sparticuzArgs: string[] = [];
+    let executablePath: string | undefined;
+
     if (process.env.VERCEL === '1') {
-      throw new PipelineError(
-        'Browser Auto-Apply runs locally on desktop. On the Vercel cloud prototype, use Direct HR Email or Open Job Link.',
-        400,
-        'CLOUD_BROWSER_DISABLED'
-      );
-    }
-
-    // 1. Prefer attaching to the user's own running Chrome browser via CDP (127.0.0.1:9222)
-    //    so Cadence opens a new tab in their already-logged-in session instead of a separate browser.
-    const cdpUrl = (process.env.CHROME_CDP_URL || 'http://127.0.0.1:9222').trim();
-    if (cdpUrl) {
-      try {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 350);
-        const probe = await fetch(`${cdpUrl.replace(/\/+$/, '')}/json/version`, { signal: ctrl.signal }).finally(() =>
-          clearTimeout(timer)
-        );
-        if (probe.ok) {
-          const cdpBrowser = await chromium.connectOverCDP(cdpUrl);
-          const existingCtx = cdpBrowser.contexts()[0];
-          if (existingCtx) {
-            sharedPersistentContext = existingCtx;
-            sharedPersistentContextUserHash = targetUserHash;
-            return existingCtx;
+      const sparticuz = await import('@sparticuz/chromium');
+      executablePath = await sparticuz.default.executablePath();
+      sparticuzArgs = Array.isArray(sparticuz.default.args) ? sparticuz.default.args : [];
+    } else {
+      // 1. Prefer attaching to the user's own running Chrome browser via CDP (127.0.0.1:9222)
+      //    so Cadence opens a new tab in their already-logged-in session instead of a separate browser.
+      const cdpUrl = (process.env.CHROME_CDP_URL || 'http://127.0.0.1:9222').trim();
+      if (cdpUrl) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 350);
+          const probe = await fetch(`${cdpUrl.replace(/\/+$/, '')}/json/version`, { signal: ctrl.signal }).finally(() =>
+            clearTimeout(timer)
+          );
+          if (probe.ok) {
+            const cdpBrowser = await chromium.connectOverCDP(cdpUrl);
+            const existingCtx = cdpBrowser.contexts()[0];
+            if (existingCtx) {
+              sharedPersistentContext = existingCtx;
+              sharedPersistentContextUserHash = targetUserHash;
+              return existingCtx;
+            }
           }
+        } catch {
+          // User's Chrome not started with --remote-debugging-port=9222; fall back to persistent profile below
         }
-      } catch {
-        // User's Chrome not started with --remote-debugging-port=9222; fall back to persistent profile below
       }
+
+      executablePath = resolveChromiumExecutablePath();
     }
 
-    const executablePath = resolveChromiumExecutablePath();
     if (!executablePath) {
       throw new PipelineError(
         'Headless Chromium runtime is not available on this server.',
@@ -985,18 +987,21 @@ async function getPersistentBrowserContext(accountEmail?: string): Promise<Brows
         'sec-ch-ua-mobile': '?0',
         'sec-ch-ua-platform': process.platform === 'darwin' ? '"macOS"' : '"Windows"',
       },
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-blink-features=AutomationControlled',
-        ...(useHeadless ? ['--disable-gpu', '--disable-software-rasterizer'] : []),
-        '--disable-extensions',
-        '--disable-background-networking',
-        '--disable-default-apps',
-        '--renderer-process-limit=2',
-        '--no-first-run',
-      ],
+      args:
+        process.env.VERCEL === '1'
+          ? [...sparticuzArgs, '--disable-blink-features=AutomationControlled', '--no-first-run']
+          : [
+              '--no-sandbox',
+              '--disable-setuid-sandbox',
+              '--disable-dev-shm-usage',
+              '--disable-blink-features=AutomationControlled',
+              ...(useHeadless ? ['--disable-gpu', '--disable-software-rasterizer'] : []),
+              '--disable-extensions',
+              '--disable-background-networking',
+              '--disable-default-apps',
+              '--renderer-process-limit=2',
+              '--no-first-run',
+            ],
     });
 
     ctx.on('close', () => {

@@ -701,8 +701,13 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                     const isPrepOpen = Boolean(prep && openPrepIds[row.id]);
                     const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
                     const waNum = normalizeWhatsAppPhone(row.phone);
+                    const isMobileBrowser =
+                      fullScreen ||
+                      (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
                     const waUrl = waNum
-                      ? `https://web.whatsapp.com/send?phone=${waNum}&text=${encodeURIComponent(buildWaMessage(row))}`
+                      ? isMobileBrowser
+                        ? `whatsapp://send?phone=${waNum}&text=${encodeURIComponent(buildWaMessage(row))}`
+                        : `https://web.whatsapp.com/send?phone=${waNum}&text=${encodeURIComponent(buildWaMessage(row))}`
                       : '';
                     return (
                       <div
@@ -751,8 +756,8 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                           {waUrl && (
                             <a
                               href={waUrl}
-                              target="_blank"
-                              rel="noreferrer"
+                              target={isMobileBrowser ? undefined : '_blank'}
+                              rel={isMobileBrowser ? undefined : 'noreferrer'}
                               onClick={() => void updateOutreachBackend(row.id, { isDone: true })}
                               className="inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium bg-[#064E3B] text-[#6EE7B7] border border-[#065F46] rounded-lg"
                             >

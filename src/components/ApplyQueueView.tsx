@@ -820,8 +820,12 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                       const currentStatus = callStatusByRowId[row.id] || 'Ready to Call';
                       const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
                       const waNumber = normalizeWhatsAppPhone(row.phone);
+                      const isMobileBrowser =
+                        typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
                       const waHref = waNumber
-                        ? `https://web.whatsapp.com/send?phone=${waNumber}&text=${encodeURIComponent(buildWhatsAppIntro(row))}`
+                        ? isMobileBrowser
+                          ? `whatsapp://send?phone=${waNumber}&text=${encodeURIComponent(buildWhatsAppIntro(row))}`
+                          : `https://web.whatsapp.com/send?phone=${waNumber}&text=${encodeURIComponent(buildWhatsAppIntro(row))}`
                         : '';
 
                       return (
@@ -1014,8 +1018,12 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
                 const currentStatus = callStatusByRowId[row.id] || 'Ready to Call';
                 const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
                 const waNumber = normalizeWhatsAppPhone(row.phone);
+                const isMobileBrowser =
+                  typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
                 const waHref = waNumber
-                  ? `https://web.whatsapp.com/send?phone=${waNumber}&text=${encodeURIComponent(buildWhatsAppIntro(row))}`
+                  ? isMobileBrowser
+                    ? `whatsapp://send?phone=${waNumber}&text=${encodeURIComponent(buildWhatsAppIntro(row))}`
+                    : `https://web.whatsapp.com/send?phone=${waNumber}&text=${encodeURIComponent(buildWhatsAppIntro(row))}`
                   : '';
 
                 return (

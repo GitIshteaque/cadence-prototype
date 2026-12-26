@@ -1,25 +1,33 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  ArrowRight,
   Check,
   CheckCircle2,
+  ChevronUp,
   Clock,
   Copy,
   ExternalLink,
+  Home,
   ListChecks,
   Loader2,
   Mail,
   MailCheck,
   MessageCircle,
   Phone,
+  Plus,
   RefreshCw,
+  ScrollText,
   Search,
+  Settings,
   ShieldCheck,
   Smartphone,
   Sparkles,
   UserCheck,
   Wifi,
+  X,
 } from 'lucide-react';
-import { pipelineApi } from '../lib/pipelineApi';
+import { pipelineApi, type BackendLogEntry } from '../lib/pipelineApi';
 import type {
   CandidateProfile,
   FollowUpRecord,
@@ -51,10 +59,12 @@ interface AndroidAppPreviewProps {
   followUpRecords: Record<string, FollowUpRecord>;
   onSendFollowUp: (job: JobApplication) => Promise<void>;
   onMarkReplied: (job: JobApplication) => Promise<void>;
+  onAddToQueue: (jobIds: string[]) => Promise<void>;
+  onMarkAppliedAndMailed: (job: JobApplication) => Promise<void>;
   onOpenSettings: () => void;
 }
 
-type MobileTab = 'calls' | 'followups' | 'queue' | 'account';
+type MobileTab = 'home' | 'calls' | 'due' | 'queue' | 'settings';
 
 function sanitizeEntryRole(raw?: string): string {
   const cleaned = String(raw || '')
@@ -87,55 +97,77 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   followUpRecords,
   onSendFollowUp,
   onMarkReplied,
+  onAddToQueue,
+  onMarkAppliedAndMailed,
   onOpenSettings,
 }) => {
-  const [tab, setTab] = useState<MobileTab>('calls');
+  const [tab, setTab] = useState<MobileTab>('home');
   const [mapsRows, setMapsRows] = useState<MapsOfficeRow[]>([]);
   const [loadingMaps, setLoadingMaps] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [callStatusFilter, setCallStatusFilter] = useState<string>('All');
   const [followFilter, setFollowFilter] = useState<'due' | 'all' | 'replied'>('due');
+  const [queueSubTab, setQueueSubTab] = useState<'queued' | 'saved'>('queued');
+
   const [prepByRowId, setPrepByRowId] = useState<Record<string, { callIntro: string; directAsk: string }>>({});
+  const [openPrepIds, setOpenPrepIds] = useState<Record<string, boolean>>({});
   const [prepLoadingId, setPrepLoadingId] = useState<string | null>(null);
   const [emailSendingId, setEmailSendingId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [backendLogs, setBackendLogs] = useState<BackendLogEntry[]>([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('Just now');
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  const loadLiveMaps = async () => {
+  const loadAllLiveSync = async () => {
     setLoadingMaps(true);
+    setLoadingLogs(true);
     try {
-      const res = await fetch('/api/maps/offices');
-      const json = await res.json();
-      if (json?.ok && Array.isArray(json.data)) {
-        setMapsRows(json.data);
-        setSyncNotice(`Synced ${json.data.length} office leads for ${accountEmail || 'your account'}`);
+      const [mapsRes, logsRes] = await Promise.all([
+        fetch('/api/maps/offices').then((r) => r.json()).catch(() => null),
+        pipelineApi.getBackendLogs({ limit: 20 }).catch(() => null),
+      ]);
+      if (mapsRes?.ok && Array.isArray(mapsRes.data)) {
+        setMapsRows(mapsRes.data);
       }
+      if (logsRes?.data?.logs) {
+        setBackendLogs(logsRes.data.logs);
+      }
+      setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      setSyncNotice(`Synced live data for ${accountEmail || 'your account'}`);
     } catch {
       setSyncNotice('Could not reach backend sync');
     } finally {
       setLoadingMaps(false);
+      setLoadingLogs(false);
     }
   };
 
   useEffect(() => {
-    void loadLiveMaps();
+    void loadAllLiveSync();
   }, [accountEmail]);
 
   const updateOutreachBackend = async (rowId: string, patch: { callStatus?: string; isDone?: boolean }) => {
-    setMapsRows((prev) =>
-      prev.map((r) => (r.id === rowId ? { ...r, ...patch } : r))
-    );
+    setMapsRows((prev) => prev.map((r) => (r.id === rowId ? { ...r, ...patch } : r)));
     try {
       await fetch('/api/maps/offices/outreach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: rowId, ...patch }),
       });
+      setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     } catch {
       // ignore transient network error
     }
   };
 
-  const generateCallPrep = async (row: MapsOfficeRow) => {
+  const toggleCallPrep = async (row: MapsOfficeRow) => {
+    // If already generated, toggle open/close cleanly
+    if (prepByRowId[row.id]) {
+      setOpenPrepIds((prev) => ({ ...prev, [row.id]: !prev[row.id] }));
+      return;
+    }
     setPrepLoadingId(row.id);
     try {
       const role = sanitizeEntryRole(profile.headline);
@@ -158,6 +190,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
           ...prev,
           [row.id]: { callIntro: json.data.callIntro, directAsk: json.data.directAsk },
         }));
+        setOpenPrepIds((prev) => ({ ...prev, [row.id]: true }));
       }
     } finally {
       setPrepLoadingId(null);
@@ -257,14 +290,20 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
 
   const filteredMaps = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    if (!q) return mapsRows;
-    return mapsRows.filter(
-      (r) =>
+    return mapsRows.filter((r) => {
+      const status = r.callStatus || 'Ready to Call';
+      if (callStatusFilter === 'Done ✓' && !r.isDone) return false;
+      if (callStatusFilter !== 'All' && callStatusFilter !== 'Done ✓' && status !== callStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         r.company.toLowerCase().includes(q) ||
         r.zoneLabel.toLowerCase().includes(q) ||
         (r.phone || '').toLowerCase().includes(q)
-    );
-  }, [mapsRows, searchText]);
+      );
+    });
+  }, [mapsRows, searchText, callStatusFilter]);
 
   const appliedJobs = useMemo(() => jobs.filter((j) => j.stage === 'applied'), [jobs]);
   const dueFollowUps = useMemo(() => {
@@ -282,19 +321,22 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   const visibleFollowUps =
     followFilter === 'due' ? dueFollowUps : followFilter === 'replied' ? repliedJobs : appliedJobs;
 
-  const queuedAndDiscovered = useMemo(
-    () =>
-      jobs.filter(
-        (j) =>
-          j.stage !== 'applied' &&
-          (queuedJobIds.includes(j.id) || j.stage === 'saved' || j.stage === 'evaluated' || j.stage === 'tailored')
-      ),
+  const activeQueuedJobs = useMemo(
+    () => jobs.filter((j) => j.stage !== 'applied' && queuedJobIds.includes(j.id)),
+    [jobs, queuedJobIds]
+  );
+  const savedFindJobs = useMemo(
+    () => jobs.filter((j) => j.stage !== 'applied' && !queuedJobIds.includes(j.id)),
     [jobs, queuedJobIds]
   );
 
+  const callsDoneCount = mapsRows.filter((r) => r.isDone).length;
+  const readyToCallCount = mapsRows.filter((r) => (r.callStatus || 'Ready to Call') === 'Ready to Call' && !r.isDone).length;
+  const callsPct = mapsRows.length > 0 ? Math.round((callsDoneCount / mapsRows.length) * 100) : 0;
+
   return (
     <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left: Architecture & Approval Guide */}
+      {/* Left: Architecture & Sync Guide */}
       <div className="lg:col-span-5 space-y-4">
         <div className="bg-white border border-[#E4E4E7] rounded-lg p-5 space-y-3">
           <div className="flex items-center gap-2">
@@ -302,26 +344,26 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
             <h1 className="text-lg font-semibold text-[#18181B]">Android Companion App Preview</h1>
           </div>
           <p className="text-xs text-[#52525B] leading-relaxed">
-            This live mobile preview shows how the redesigned Android app works: <strong>Desktop/Backend</strong> handles heavy scraping and auto-apply, while your <strong>Phone</strong> stays fast, lightweight, and synced live with your Google Account for Calls, WhatsApp + CV, Call Prep, Follow-Ups, and Queue tracking.
+            Redesigned with a proper <strong>Overview Homepage</strong>, <strong>Status Filter Chips</strong>, <strong>Collapsible Call Prep</strong>, <strong>2-Way Queue Sync</strong>, and <strong>Settings + Backend Server Logs</strong>.
           </p>
           <div className="border-t border-[#E4E4E7] pt-3 space-y-2 text-xs text-[#52525B]">
             <div className="flex items-center gap-2 text-[#18181B] font-medium">
               <UserCheck className="w-4 h-4 text-[#15803D]" />
-              Google Account Live Sync: <span className="font-mono">{accountEmail || 'Not signed in'}</span>
+              Google Account: <span className="font-mono">{accountEmail || 'Not signed in'}</span>
             </div>
-            <div>• <strong>Calls &amp; WhatsApp Tab:</strong> Ticking ✓ or updating Call Status syncs directly to the backend.</div>
-            <div>• <strong>Call Prep via API:</strong> Generates statement-based Call Intro + Direct Ask without freezing the phone.</div>
-            <div>• <strong>Follow-Ups &amp; Due:</strong> Send follow-up emails and mark replies straight from your phone.</div>
-            <div>• <strong>Multi-Device Ready:</strong> Logging into this Google account on any Android phone shows this exact live data.</div>
+            <div>• <strong>Home Dashboard:</strong> Live progress dial, Due Follow-Ups, Queue count &amp; quick jumps.</div>
+            <div>• <strong>Calls Filter &amp; Toggle:</strong> Filter by Ready to Call / No Answer / Follow Up / Done ✓, and open/close Call Prep cleanly.</div>
+            <div>• <strong>2-Way Queue Sync:</strong> Queuing a saved job or marking a queued job as <em>Applied &amp; Emailed</em> updates the Web View immediately.</div>
+            <div>• <strong>Settings + Server Logs:</strong> Inspect live backend logs and last sync state directly from mobile.</div>
           </div>
           <div className="pt-2 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => void loadLiveMaps()}
+              onClick={() => void loadAllLiveSync()}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] rounded-md hover:bg-[#1E293B]"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingMaps ? 'animate-spin' : ''}`} />
-              Sync Live Data
+              Sync All Live Data
             </button>
             <button
               type="button"
@@ -343,7 +385,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
             <span className="font-semibold text-[#F4F4F5]">Cadence Mobile</span>
             <div className="flex items-center gap-2">
               <Wifi className="w-3.5 h-3.5 text-[#4ADE80]" />
-              <span>Live Sync</span>
+              <span>Synced {lastSyncedAt}</span>
             </div>
           </div>
 
@@ -351,28 +393,149 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
           <div className="px-4 py-2.5 bg-[#131B2A] border-b border-[#263347] flex items-center justify-between">
             <div className="min-w-0">
               <div className="text-sm font-semibold text-white truncate">
-                {tab === 'calls'
-                  ? 'Manual Calls & WhatsApp'
-                  : tab === 'followups'
+                {tab === 'home'
+                  ? 'Overview Dashboard'
+                  : tab === 'calls'
+                  ? 'Calls & WhatsApp'
+                  : tab === 'due'
                   ? 'Follow-Ups & Due'
                   : tab === 'queue'
-                  ? 'Apply Queue & Matches'
-                  : 'Google Account & Sync'}
+                  ? 'Queue & Find Jobs'
+                  : 'Settings & Server Logs'}
               </div>
               <div className="text-[10px] text-[#94A3B8] truncate">{accountEmail}</div>
             </div>
             <button
               type="button"
-              onClick={() => void loadLiveMaps()}
+              onClick={() => void loadAllLiveSync()}
               className="p-1.5 rounded-full bg-[#1E293B] text-[#E2E8F0]"
               title="Refresh live data"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingMaps ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingMaps || loadingLogs ? 'animate-spin' : ''}`} />
             </button>
           </div>
 
           {/* Scrollable Body */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+          <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            {/* TAB 1: HOME OVERVIEW DASHBOARD */}
+            {tab === 'home' && (
+              <>
+                {/* Visual Progress Dial Card */}
+                <div className="bg-gradient-to-br from-[#131B2A] to-[#1E293B] border border-[#263347] rounded-2xl p-4 flex items-center gap-4">
+                  <div className="relative w-16 h-16 shrink-0 flex items-center justify-center rounded-full border-4 border-[#263347]">
+                    <div
+                      className="absolute inset-0 rounded-full border-4 border-[#22C55E]"
+                      style={{
+                        clipPath: callsPct >= 50 ? 'inset(0 0 0 0)' : 'inset(0 0 0 50%)',
+                      }}
+                    />
+                    <span className="text-xs font-bold text-white">{callsPct}%</span>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-xs font-semibold text-white">Daily Outreach Progress</div>
+                    <div className="text-[11px] text-[#94A3B8]">
+                      {callsDoneCount} of {mapsRows.length} Kolkata offices contacted
+                    </div>
+                    <div className="w-full h-1.5 bg-[#0B111C] rounded-full overflow-hidden">
+                      <div className="h-full bg-[#22C55E]" style={{ width: `${callsPct}%` }} />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2x2 KPI Dials Grid */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCallStatusFilter('Ready to Call');
+                      setTab('calls');
+                    }}
+                    className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 text-left space-y-1 hover:border-[#38BDF8]"
+                  >
+                    <div className="flex items-center justify-between text-[#94A3B8] text-[10px]">
+                      <span>READY TO CALL</span>
+                      <Phone className="w-3.5 h-3.5 text-[#4ADE80]" />
+                    </div>
+                    <div className="text-xl font-bold text-white">{readyToCallCount}</div>
+                    <div className="text-[10px] text-[#38BDF8] flex items-center gap-1">
+                      Open dialer list <ArrowRight className="w-3 h-3" />
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTab('due')}
+                    className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 text-left space-y-1 hover:border-[#38BDF8]"
+                  >
+                    <div className="flex items-center justify-between text-[#94A3B8] text-[10px]">
+                      <span>FOLLOW-UPS DUE</span>
+                      <MailCheck className="w-3.5 h-3.5 text-[#FBBF24]" />
+                    </div>
+                    <div className="text-xl font-bold text-white">{dueFollowUps.length}</div>
+                    <div className="text-[10px] text-[#FBBF24] flex items-center gap-1">
+                      Send follow-ups <ArrowRight className="w-3 h-3" />
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueueSubTab('queued');
+                      setTab('queue');
+                    }}
+                    className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 text-left space-y-1 hover:border-[#38BDF8]"
+                  >
+                    <div className="flex items-center justify-between text-[#94A3B8] text-[10px]">
+                      <span>APPLY QUEUE</span>
+                      <ListChecks className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    </div>
+                    <div className="text-xl font-bold text-white">{activeQueuedJobs.length}</div>
+                    <div className="text-[10px] text-[#94A3B8]">
+                      +{savedFindJobs.length} saved in Find Jobs
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setTab('settings')}
+                    className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 text-left space-y-1 hover:border-[#38BDF8]"
+                  >
+                    <div className="flex items-center justify-between text-[#94A3B8] text-[10px]">
+                      <span>SERVER LOGS</span>
+                      <Activity className="w-3.5 h-3.5 text-[#A78BFA]" />
+                    </div>
+                    <div className="text-xl font-bold text-white">{backendLogs.length}</div>
+                    <div className="text-[10px] text-[#A78BFA] flex items-center gap-1">
+                      Last sync {lastSyncedAt}
+                    </div>
+                  </button>
+                </div>
+
+                {/* Latest Backend Event */}
+                <div className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-white">Latest Backend Activity</span>
+                    <button
+                      type="button"
+                      onClick={() => setTab('settings')}
+                      className="text-[#38BDF8]"
+                    >
+                      View all
+                    </button>
+                  </div>
+                  {backendLogs[0] ? (
+                    <div className="text-[11px] text-[#94A3B8]">
+                      <span className="text-[#4ADE80] font-mono">[{backendLogs[0].level}]</span>{' '}
+                      {backendLogs[0].summary || backendLogs[0].title}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[#64748B]">No recent server events yet.</div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* TAB 2: CALLS & WHATSAPP WITH STATUS FILTER CHIPS & COLLAPSIBLE CALL PREP */}
             {tab === 'calls' && (
               <>
                 <div className="flex items-center gap-2 bg-[#131B2A] border border-[#263347] rounded-lg px-2.5 py-1.5">
@@ -386,20 +549,40 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                   />
                 </div>
 
-                <div className="text-[11px] text-[#94A3B8] flex items-center justify-between px-1">
-                  <span>
-                    Done: <strong className="text-white">{mapsRows.filter((r) => r.isDone).length}/{mapsRows.length}</strong>
-                  </span>
-                  <span>Synced to Google Account</span>
+                {/* Status Filter Chips */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {['All', 'Ready to Call', 'Called — No Answer', 'Called — Follow Up', 'Email Sent', 'Interview Scheduled', 'Done ✓'].map(
+                    (statusOpt) => {
+                      const active = callStatusFilter === statusOpt;
+                      const shortLabel = statusOpt
+                        .replace('Called — ', '')
+                        .replace(' Scheduled', '');
+                      return (
+                        <button
+                          key={statusOpt}
+                          type="button"
+                          onClick={() => setCallStatusFilter(statusOpt)}
+                          className={`px-2.5 py-1 text-[10px] font-medium rounded-full whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-[#38BDF8] text-[#090D16]'
+                              : 'bg-[#131B2A] text-[#94A3B8] border border-[#263347]'
+                          }`}
+                        >
+                          {shortLabel}
+                        </button>
+                      );
+                    }
+                  )}
                 </div>
 
                 {filteredMaps.length === 0 ? (
                   <div className="bg-[#131B2A] border border-[#263347] rounded-lg p-6 text-center text-xs text-[#94A3B8]">
-                    No Kolkata office leads yet. Run Google Maps Scraper on desktop to populate live leads here.
+                    No offices match "{callStatusFilter}".
                   </div>
                 ) : (
                   filteredMaps.map((row) => {
                     const prep = prepByRowId[row.id];
+                    const isPrepOpen = Boolean(prep && openPrepIds[row.id]);
                     const cleanDigits = (row.phone || '').replace(/[^\d+]/g, '');
                     const waNum = normalizeWhatsAppPhone(row.phone);
                     const waUrl = waNum
@@ -408,7 +591,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                     return (
                       <div
                         key={row.id}
-                        className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 space-y-2"
+                        className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 space-y-2.5"
                       >
                         <div className="flex items-start gap-2">
                           <input
@@ -425,28 +608,27 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                             {row.phone && <div className="text-[11px] font-mono text-[#38BDF8] mt-0.5">{row.phone}</div>}
                             {row.hrEmail && <div className="text-[10px] font-mono text-[#A5B4FC] truncate">{row.hrEmail}</div>}
                           </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
                           <select
                             value={row.callStatus || 'Ready to Call'}
                             onChange={(e) => void updateOutreachBackend(row.id, { callStatus: e.target.value })}
-                            className="px-2 py-1 text-[11px] bg-[#0E1523] border border-[#263347] rounded text-[#E2E8F0]"
+                            className="px-1.5 py-1 text-[10px] bg-[#0E1523] border border-[#263347] rounded text-[#E2E8F0] max-w-[115px]"
                           >
                             <option value="Ready to Call">Ready to Call</option>
-                            <option value="Called — No Answer">Called — No Answer</option>
-                            <option value="Called — Follow Up">Called — Follow Up</option>
+                            <option value="Called — No Answer">No Answer</option>
+                            <option value="Called — Follow Up">Follow Up</option>
                             <option value="Email Sent">Email Sent</option>
                             <option value="Interview Scheduled">Interview</option>
                           </select>
+                        </div>
 
+                        <div className="grid grid-cols-2 gap-1.5">
                           {row.phone && (
                             <a
                               href={`tel:${cleanDigits}`}
                               onClick={() => void updateOutreachBackend(row.id, { callStatus: 'Called — Follow Up', isDone: true })}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#15803D] text-white rounded"
+                              className="inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium bg-[#15803D] text-white rounded-lg"
                             >
-                              <Phone className="w-3 h-3" /> Call
+                              <Phone className="w-3.5 h-3.5" /> Call Now
                             </a>
                           )}
 
@@ -456,9 +638,9 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                               target="_blank"
                               rel="noreferrer"
                               onClick={() => void updateOutreachBackend(row.id, { isDone: true })}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#064E3B] text-[#6EE7B7] border border-[#065F46] rounded"
+                              className="inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium bg-[#064E3B] text-[#6EE7B7] border border-[#065F46] rounded-lg"
                             >
-                              <MessageCircle className="w-3 h-3" /> WhatsApp
+                              <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
                             </a>
                           )}
 
@@ -467,9 +649,9 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                               type="button"
                               disabled={emailSendingId === row.id}
                               onClick={() => void sendDirectApplicationEmail(row)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#0284C7] text-white rounded disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium bg-[#0284C7] text-white rounded-lg disabled:opacity-50"
                             >
-                              {emailSendingId === row.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Mail className="w-3 h-3" />}
+                              {emailSendingId === row.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
                               Email CV
                             </button>
                           )}
@@ -477,16 +659,36 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                           <button
                             type="button"
                             disabled={prepLoadingId === row.id}
-                            onClick={() => void generateCallPrep(row)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#1E293B] text-[#E2E8F0] rounded"
+                            onClick={() => void toggleCallPrep(row)}
+                            className={`inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium rounded-lg ${
+                              isPrepOpen
+                                ? 'bg-[#312E81] text-[#E0E7FF]'
+                                : 'bg-[#1E293B] text-[#E2E8F0]'
+                            }`}
                           >
-                            {prepLoadingId === row.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3 text-[#A78BFA]" />}
-                            Call Prep
+                            {prepLoadingId === row.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : isPrepOpen ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <Sparkles className="w-3.5 h-3.5 text-[#A78BFA]" />
+                            )}
+                            {isPrepOpen ? 'Hide Prep' : 'Call Prep'}
                           </button>
                         </div>
 
-                        {prep && (
+                        {isPrepOpen && prep && (
                           <div className="bg-[#0E1523] border border-[#263347] rounded-lg p-2.5 space-y-2 text-[11px]">
+                            <div className="flex items-center justify-between border-b border-[#263347] pb-1.5">
+                              <span className="font-semibold text-[#A78BFA]">Call Script</span>
+                              <button
+                                type="button"
+                                onClick={() => setOpenPrepIds((prev) => ({ ...prev, [row.id]: false }))}
+                                className="inline-flex items-center gap-0.5 text-[10px] text-[#94A3B8] hover:text-white"
+                              >
+                                <X className="w-3 h-3" /> Close
+                              </button>
+                            </div>
                             <div>
                               <div className="flex items-center justify-between text-[#94A3B8] font-semibold">
                                 <span>1. CALL INTRO</span>
@@ -530,7 +732,8 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
               </>
             )}
 
-            {tab === 'followups' && (
+            {/* TAB 3: DUE FOLLOW-UPS */}
+            {tab === 'due' && (
               <>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -599,62 +802,164 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
               </>
             )}
 
+            {/* TAB 4: 2-WAY SYNCED QUEUE & FIND JOBS */}
             {tab === 'queue' && (
               <>
-                {queuedAndDiscovered.length === 0 ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setQueueSubTab('queued')}
+                    className={`px-2.5 py-1 text-[11px] rounded-full font-medium ${queueSubTab === 'queued' ? 'bg-[#38BDF8] text-[#090D16]' : 'bg-[#131B2A] text-[#94A3B8]'}`}
+                  >
+                    Apply Queue ({activeQueuedJobs.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQueueSubTab('saved')}
+                    className={`px-2.5 py-1 text-[11px] rounded-full font-medium ${queueSubTab === 'saved' ? 'bg-[#38BDF8] text-[#090D16]' : 'bg-[#131B2A] text-[#94A3B8]'}`}
+                  >
+                    Find Jobs / Saved ({savedFindJobs.length})
+                  </button>
+                </div>
+
+                {(queueSubTab === 'queued' ? activeQueuedJobs : savedFindJobs).length === 0 ? (
                   <div className="bg-[#131B2A] border border-[#263347] rounded-lg p-6 text-center text-xs text-[#94A3B8]">
-                    Queue is empty. Jobs discovered or queued on desktop appear here automatically.
+                    {queueSubTab === 'queued'
+                      ? 'Apply Queue is empty. Switch to Saved or queue jobs from Find Jobs.'
+                      : 'No unqueued saved jobs right now.'}
                   </div>
                 ) : (
-                  queuedAndDiscovered.map((job) => (
-                    <div key={job.id} className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 space-y-1.5">
+                  (queueSubTab === 'queued' ? activeQueuedJobs : savedFindJobs).map((job) => (
+                    <div key={job.id} className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-white truncate">{job.title}</div>
+                          <div className="text-xs font-semibold text-white">{job.title}</div>
                           <div className="text-[11px] text-[#94A3B8] truncate">{job.company} · {job.location}</div>
                         </div>
                         <span className="px-2 py-0.5 text-[10px] rounded bg-[#1E293B] text-[#38BDF8] shrink-0">
-                          {queuedJobIds.includes(job.id) ? 'Queued' : 'Saved'}
+                          {queueSubTab === 'queued' ? 'Queued' : 'Saved'}
                         </span>
                       </div>
-                      {job.sourceUrl && (
-                        <a
-                          href={job.sourceUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-[#38BDF8]"
-                        >
-                          Open Portal Posting <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {queueSubTab === 'saved' ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void onAddToQueue([job.id]);
+                              setSyncNotice(`Added ${job.company} to Apply Queue (synced to web)`);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#38BDF8] text-[#090D16] rounded"
+                          >
+                            <Plus className="w-3 h-3" /> Add to Queue
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void onMarkAppliedAndMailed(job);
+                              setSyncNotice(`Marked ${job.company} Applied & Mailed (synced to Follow-Ups)`);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[#15803D] text-white rounded"
+                          >
+                            <CheckCircle2 className="w-3 h-3" /> Mark Applied &amp; Mailed
+                          </button>
+                        )}
+                        {job.sourceUrl && (
+                          <a
+                            href={job.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] bg-[#1E293B] text-[#E2E8F0] rounded"
+                          >
+                            Open Portal <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
                     </div>
                   ))
                 )}
               </>
             )}
 
-            {tab === 'account' && (
-              <div className="space-y-2.5 text-xs">
+            {/* TAB 5: SETTINGS & BACKEND SERVER LOGS */}
+            {tab === 'settings' && (
+              <div className="space-y-3 text-xs">
                 <div className="bg-[#131B2A] border border-[#263347] rounded-xl p-3.5 space-y-1.5">
                   <div className="flex items-center gap-2 font-semibold text-white">
                     <ShieldCheck className="w-4 h-4 text-[#4ADE80]" />
-                    Connected Google Account
+                    Google Account &amp; Multi-Device Sync
                   </div>
                   <div className="font-mono text-[#38BDF8]">{accountEmail || 'Not signed in'}</div>
-                  <p className="text-[11px] text-[#94A3B8]">
-                    All Maps Call Leads, Call Prep scripts, Applied Follow-Ups, and Queue items sync live to this account. Sign in on any other Android device to access the same data instantly.
-                  </p>
+                  <div className="text-[11px] text-[#94A3B8]">
+                    Target Role: <span className="text-white">{sanitizeEntryRole(profile.headline)}</span> · Last Sync: {lastSyncedAt}
+                  </div>
                 </div>
-                <div className="bg-[#131B2A] border border-[#263347] rounded-xl p-3.5 space-y-1">
-                  <div className="font-semibold text-white">Role Target (Sanitized)</div>
-                  <div className="text-[#E2E8F0]">{sanitizeEntryRole(profile.headline)}</div>
+
+                <div className="bg-[#131B2A] border border-[#263347] rounded-xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white flex items-center gap-1.5">
+                      <ScrollText className="w-4 h-4 text-[#A78BFA]" />
+                      Backend Server Logs ({backendLogs.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void loadAllLiveSync()}
+                      className="text-[11px] text-[#38BDF8]"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                    {backendLogs.length === 0 ? (
+                      <div className="text-[11px] text-[#64748B]">No server logs recorded yet.</div>
+                    ) : (
+                      backendLogs.map((entry) => (
+                        <div key={entry.id} className="bg-[#0E1523] border border-[#263347] rounded p-2 text-[10px] space-y-0.5">
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={`font-mono font-semibold ${
+                                entry.level === 'error'
+                                  ? 'text-[#F87171]'
+                                  : entry.level === 'warning'
+                                  ? 'text-[#FBBF24]'
+                                  : 'text-[#4ADE80]'
+                              }`}
+                            >
+                              {entry.level.toUpperCase()} · {entry.category}
+                            </span>
+                            <span className="text-[#64748B] font-mono">
+                              {new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                          <div className="text-[#E2E8F0]">{entry.summary || `${entry.company} — ${entry.title}`}</div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="w-full py-2 text-xs font-medium bg-[#1E293B] text-[#E2E8F0] border border-[#263347] rounded-lg"
+                >
+                  Open Full Backend &amp; Tunnel Settings
+                </button>
               </div>
             )}
           </div>
 
-          {/* Android Bottom Navigation */}
-          <div className="bg-[#0E1523] border-t border-[#263347] px-2 py-1.5 grid grid-cols-4 gap-1 text-[10px]">
+          {/* 5-Tab Android Bottom Navigation */}
+          <div className="bg-[#0E1523] border-t border-[#263347] px-1.5 py-1.5 grid grid-cols-5 gap-0.5 text-[10px]">
+            <button
+              type="button"
+              onClick={() => setTab('home')}
+              className={`flex flex-col items-center py-1 rounded-lg ${tab === 'home' ? 'text-[#38BDF8] bg-[#131B2A]' : 'text-[#94A3B8]'}`}
+            >
+              <Home className="w-4 h-4 mb-0.5" />
+              Home
+            </button>
             <button
               type="button"
               onClick={() => setTab('calls')}
@@ -665,8 +970,8 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setTab('followups')}
-              className={`flex flex-col items-center py-1 rounded-lg ${tab === 'followups' ? 'text-[#38BDF8] bg-[#131B2A]' : 'text-[#94A3B8]'}`}
+              onClick={() => setTab('due')}
+              className={`flex flex-col items-center py-1 rounded-lg ${tab === 'due' ? 'text-[#38BDF8] bg-[#131B2A]' : 'text-[#94A3B8]'}`}
             >
               <MailCheck className="w-4 h-4 mb-0.5" />
               Due ({dueFollowUps.length})
@@ -677,15 +982,15 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
               className={`flex flex-col items-center py-1 rounded-lg ${tab === 'queue' ? 'text-[#38BDF8] bg-[#131B2A]' : 'text-[#94A3B8]'}`}
             >
               <ListChecks className="w-4 h-4 mb-0.5" />
-              Queue ({queuedAndDiscovered.length})
+              Queue ({activeQueuedJobs.length})
             </button>
             <button
               type="button"
-              onClick={() => setTab('account')}
-              className={`flex flex-col items-center py-1 rounded-lg ${tab === 'account' ? 'text-[#38BDF8] bg-[#131B2A]' : 'text-[#94A3B8]'}`}
+              onClick={() => setTab('settings')}
+              className={`flex flex-col items-center py-1 rounded-lg ${tab === 'settings' ? 'text-[#38BDF8] bg-[#131B2A]' : 'text-[#94A3B8]'}`}
             >
-              <UserCheck className="w-4 h-4 mb-0.5" />
-              Account
+              <Settings className="w-4 h-4 mb-0.5" />
+              Settings
             </button>
           </div>
         </div>

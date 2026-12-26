@@ -1844,6 +1844,10 @@ function ConsultancyWorkspace() {
                   onMarkReplied={async (job) => {
                     await handleUpdateFollowUpRecord(job.id, { responded: true });
                   }}
+                  onAddToQueue={handleAddToQueue}
+                  onMarkAppliedAndMailed={(job) =>
+                    handleCompleteApplication(job, { portalApplied: true, emailSent: true })
+                  }
                   onOpenSettings={() => setActiveView('settings')}
                 />
               )}

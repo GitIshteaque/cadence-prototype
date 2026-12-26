@@ -537,6 +537,95 @@ function ConsultancyWorkspace() {
     }
   }
 
+  const syncedMapsKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!user || loadingWorkspace) return;
+    let cancelled = false;
+    async function backupMapsToFirestore() {
+      try {
+        const res = await fetch('/api/maps/offices', {
+          headers: user?.email ? { 'X-Account-Email': user.email } : undefined,
+        });
+        const json = await res.json().catch(() => null);
+        if (cancelled || !json?.ok || !Array.isArray(json.data) || json.data.length === 0) return;
+
+        const existingKeys = new Set(
+          jobs
+            .filter((j) => j.requirements?.includes('GMAPS_OFFICE'))
+            .map((j) => `${j.company.toLowerCase().trim()}::${j.location.toLowerCase().trim()}`)
+        );
+
+        for (const row of json.data as Array<{
+          id: string;
+          zoneLabel?: string;
+          company: string;
+          address?: string;
+          website?: string;
+          phone?: string;
+          hrEmail?: string;
+          rating?: number;
+          reviewCount?: number;
+          verificationBadge?: string;
+          mapsUrl?: string;
+          callStatus?: string;
+          isDone?: boolean;
+        }>) {
+          if (cancelled || !user) break;
+          const key = `${(row.company || '').toLowerCase().trim()}::${(row.zoneLabel || 'Kolkata').toLowerCase().trim()}`;
+          if (!row.company || existingKeys.has(key) || syncedMapsKeysRef.current.has(key)) continue;
+          syncedMapsKeysRef.current.add(key);
+          const newJobId = await createJobRecord(user.uid, {
+            title: 'Google Maps Office Outreach',
+            company: row.company,
+            location: row.zoneLabel || 'Kolkata',
+            workMode: 'Onsite',
+            compensation: 'Not disclosed',
+            sourceUrl: row.website || row.mapsUrl || 'https://maps.google.com',
+            sourceType: 'search',
+            description: JSON.stringify({
+              address: row.address || '',
+              website: row.website || '',
+              mapsUrl: row.mapsUrl || '',
+              rating: row.rating,
+              reviewCount: row.reviewCount,
+              verificationBadge: row.verificationBadge || '',
+              mapsRowId: row.id,
+            }),
+            requirements: ['GMAPS_OFFICE', row.id],
+            niceToHaves: [],
+            contactEmail: row.hrEmail || '',
+            contactPhone: row.phone || '',
+          }).catch(() => null);
+          if (newJobId && (row.callStatus || row.isDone)) {
+            await updateJobOutcome(user.uid, newJobId, {
+              notes: JSON.stringify({
+                callStatus: row.callStatus || 'Ready to Call',
+                isDone: Boolean(row.isDone),
+              }),
+            }).catch(() => undefined);
+          }
+        }
+      } catch {
+        // ignore transient local fetch error
+      }
+    }
+    void backupMapsToFirestore();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, loadingWorkspace, jobs.length, activeView]);
+
+  const handleUpdateMapsFirestore = useCallback(
+    async (firestoreJobId: string | undefined, callStatus: string, isDone: boolean) => {
+      if (!user || !firestoreJobId) return;
+      await updateJobOutcome(user.uid, firestoreJobId, {
+        notes: JSON.stringify({ callStatus, isDone }),
+      });
+    },
+    [user]
+  );
+
   async function handleSwitchAccount() {
     setAuthError(null);
     setSigningIn(true);
@@ -1410,6 +1499,7 @@ function ConsultancyWorkspace() {
         onMarkAppliedAndMailed={(job) =>
           handleCompleteApplication(job, { portalApplied: true, emailSent: true })
         }
+        onUpdateMapsFirestore={handleUpdateMapsFirestore}
         onOpenSettings={() => {
           setIsMobileRoute(false);
           if (typeof window !== 'undefined') window.history.replaceState({}, '', '/');
@@ -1887,6 +1977,7 @@ function ConsultancyWorkspace() {
                   onMarkAppliedAndMailed={(job) =>
                     handleCompleteApplication(job, { portalApplied: true, emailSent: true })
                   }
+                  onUpdateMapsFirestore={handleUpdateMapsFirestore}
                   onOpenSettings={() => setActiveView('settings')}
                 />
               )}

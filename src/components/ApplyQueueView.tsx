@@ -215,6 +215,7 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
     () =>
       jobs.filter(
         (j) =>
+          !j.requirements?.includes('GMAPS_OFFICE') &&
           j.stage !== 'applied' &&
           j.stage !== 'screening' &&
           j.stage !== 'interview' &&
@@ -346,11 +347,42 @@ export const ApplyQueueView: React.FC<ApplyQueueViewProps> = ({
     try {
       const res = await fetch('/api/maps/offices');
       const json = await res.json();
-      if (json?.ok && Array.isArray(json.data)) {
-        setMapsRows(json.data);
-      } else {
-        setMapsError(json?.error || 'Could not load saved Google Maps offices.');
+      const apiRows: MapsOfficeLead[] = json?.ok && Array.isArray(json.data) ? json.data : [];
+
+      const firestoreRows: MapsOfficeLead[] = jobs
+        .filter((j) => j.requirements?.includes('GMAPS_OFFICE'))
+        .map((j) => {
+          let desc: Record<string, any> = {};
+          try {
+            desc = JSON.parse(j.description || '{}');
+          } catch {
+            desc = {};
+          }
+          return {
+            id: desc.mapsRowId || j.requirements?.[1] || j.id,
+            zoneId: '',
+            zoneLabel: j.location || 'Kolkata',
+            company: j.company,
+            address: desc.address || j.location || '',
+            website: desc.website || j.sourceUrl || '',
+            phone: j.contactPhone || '',
+            hrEmail: j.contactEmail || '',
+            rating: typeof desc.rating === 'number' ? desc.rating : undefined,
+            reviewCount: typeof desc.reviewCount === 'number' ? desc.reviewCount : undefined,
+            verificationBadge: desc.verificationBadge,
+            mapsUrl: desc.mapsUrl || j.sourceUrl || '',
+            extractedAt: j.appliedDate || '',
+          };
+        });
+
+      const merged = new Map<string, MapsOfficeLead>();
+      for (const r of firestoreRows) {
+        merged.set(`${r.company.toLowerCase()}::${r.zoneLabel.toLowerCase()}`, r);
       }
+      for (const r of apiRows) {
+        merged.set(`${r.company.toLowerCase()}::${r.zoneLabel.toLowerCase()}`, r);
+      }
+      setMapsRows(Array.from(merged.values()));
     } catch (err: any) {
       setMapsError(err?.message || 'Network error loading Google Maps offices.');
     } finally {

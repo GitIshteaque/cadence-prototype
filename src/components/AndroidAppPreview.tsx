@@ -49,6 +49,7 @@ interface MapsOfficeRow {
   mapsUrl: string;
   callStatus?: string;
   isDone?: boolean;
+  firestoreJobId?: string;
 }
 
 interface AndroidAppPreviewProps {
@@ -62,6 +63,7 @@ interface AndroidAppPreviewProps {
   onMarkReplied: (job: JobApplication) => Promise<void>;
   onAddToQueue: (jobIds: string[]) => Promise<void>;
   onMarkAppliedAndMailed: (job: JobApplication) => Promise<void>;
+  onUpdateMapsFirestore?: (firestoreJobId: string | undefined, callStatus: string, isDone: boolean) => Promise<void>;
   onOpenSettings: () => void;
   onExitFullScreen?: () => void;
 }
@@ -114,6 +116,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   onMarkReplied,
   onAddToQueue,
   onMarkAppliedAndMailed,
+  onUpdateMapsFirestore,
   onOpenSettings,
   onExitFullScreen,
 }) => {
@@ -145,6 +148,41 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
 
   const accountHeaders: Record<string, string> = accountEmail ? { 'X-Account-Email': accountEmail } : {};
 
+  const firestoreMapsRows = useMemo<MapsOfficeRow[]>(() => {
+    return jobs
+      .filter((j) => j.requirements?.includes('GMAPS_OFFICE'))
+      .map((j) => {
+        let desc: Record<string, any> = {};
+        let noteObj: Record<string, any> = {};
+        try {
+          desc = JSON.parse(j.description || '{}');
+        } catch {
+          desc = {};
+        }
+        try {
+          noteObj = JSON.parse(j.notes || '{}');
+        } catch {
+          noteObj = {};
+        }
+        return {
+          id: desc.mapsRowId || j.requirements?.[1] || j.id,
+          zoneLabel: j.location || 'Kolkata',
+          company: j.company,
+          address: desc.address || j.location || '',
+          website: desc.website || j.sourceUrl || '',
+          phone: j.contactPhone || '',
+          hrEmail: j.contactEmail || '',
+          rating: typeof desc.rating === 'number' ? desc.rating : undefined,
+          reviewCount: typeof desc.reviewCount === 'number' ? desc.reviewCount : undefined,
+          verificationBadge: desc.verificationBadge,
+          mapsUrl: desc.mapsUrl || j.sourceUrl || '',
+          callStatus: noteObj.callStatus || 'Ready to Call',
+          isDone: Boolean(noteObj.isDone),
+          firestoreJobId: j.id,
+        };
+      });
+  }, [jobs]);
+
   const loadAllLiveSync = async () => {
     setLoadingMaps(true);
     setLoadingLogs(true);
@@ -154,11 +192,44 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
         pipelineApi.getBackendLogs({ limit: 20 }).catch(() => null),
         pipelineApi.getLlmSettings().catch(() => null),
       ]);
-      if (mapsRes?.ok && Array.isArray(mapsRes.data)) {
-        setMapsRows(mapsRes.data);
+      const apiRows: MapsOfficeRow[] = mapsRes?.ok && Array.isArray(mapsRes.data) ? mapsRes.data : [];
+      const merged = new Map<string, MapsOfficeRow>();
+      for (const r of firestoreMapsRows) {
+        merged.set(`${r.company.toLowerCase()}::${r.zoneLabel.toLowerCase()}`, r);
       }
-      if (logsRes?.data?.logs) {
+      for (const r of apiRows) {
+        const key = `${r.company.toLowerCase()}::${r.zoneLabel.toLowerCase()}`;
+        const existingFs = merged.get(key);
+        merged.set(key, {
+          ...r,
+          firestoreJobId: existingFs?.firestoreJobId,
+          callStatus: existingFs?.callStatus || r.callStatus || 'Ready to Call',
+          isDone: existingFs ? existingFs.isDone : r.isDone,
+        });
+      }
+      const finalRows = Array.from(merged.values());
+      setMapsRows(finalRows);
+
+      if (logsRes?.data?.logs && logsRes.data.logs.length > 0) {
         setBackendLogs(logsRes.data.logs);
+      } else {
+        // Synthesize live cloud sync logs from Firestore when Vercel /tmp has no local logs
+        const cloudLogs: BackendLogEntry[] = jobs.slice(0, 10).map((j, idx) => ({
+          id: `fs-log-${j.id}-${idx}`,
+          timestamp: j.appliedDate ? `${j.appliedDate}T12:00:00Z` : new Date().toISOString(),
+          category: j.requirements?.includes('GMAPS_OFFICE') ? 'master_agent' : 'email_dispatch',
+          level: 'success',
+          company: j.company,
+          title: j.title,
+          portal: j.requirements?.includes('GMAPS_OFFICE') ? 'Google Maps' : getJobPortalLabel(j, followUpRecords[j.id]),
+          portalStatus: 'none',
+          emailStatus: 'none',
+          summary: j.requirements?.includes('GMAPS_OFFICE')
+            ? `Synced office lead: ${j.company} (${j.location})`
+            : `${j.stage === 'applied' ? 'Applied' : 'Saved'}: ${j.title} at ${j.company}`,
+          backendDetail: 'Firestore live cloud sync',
+        }));
+        setBackendLogs(cloudLogs);
       }
       if (llmRes?.data) {
         const active = llmRes.data.activeProvider || 'gemini';
@@ -169,7 +240,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
         );
       }
       setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-      setSyncNotice(`Synced live data for ${accountEmail || 'your account'}`);
+      setSyncNotice(`Synced ${finalRows.length} office leads for ${accountEmail || 'your account'}`);
     } catch {
       setSyncNotice('Could not reach backend sync');
     } finally {
@@ -180,20 +251,22 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
 
   useEffect(() => {
     void loadAllLiveSync();
-  }, [accountEmail]);
+  }, [accountEmail, firestoreMapsRows.length]);
 
   const updateOutreachBackend = async (rowId: string, patch: { callStatus?: string; isDone?: boolean }) => {
+    const targetRow = mapsRows.find((r) => r.id === rowId);
+    const nextStatus = patch.callStatus ?? targetRow?.callStatus ?? 'Ready to Call';
+    const nextDone = patch.isDone ?? targetRow?.isDone ?? false;
     setMapsRows((prev) => prev.map((r) => (r.id === rowId ? { ...r, ...patch } : r)));
-    try {
-      await fetch('/api/maps/offices/outreach', {
+    await Promise.all([
+      onUpdateMapsFirestore?.(targetRow?.firestoreJobId, nextStatus, nextDone).catch(() => undefined),
+      fetch('/api/maps/offices/outreach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...accountHeaders },
         body: JSON.stringify({ id: rowId, ...patch }),
-      });
-      setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-    } catch {
-      // ignore transient network error
-    }
+      }).catch(() => undefined),
+    ]);
+    setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
   };
 
   const toggleCallPrep = async (row: MapsOfficeRow) => {
@@ -339,7 +412,10 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
     });
   }, [mapsRows, searchText, callStatusFilter]);
 
-  const appliedJobs = useMemo(() => jobs.filter((j) => j.stage === 'applied'), [jobs]);
+  const appliedJobs = useMemo(
+    () => jobs.filter((j) => !j.requirements?.includes('GMAPS_OFFICE') && j.stage === 'applied'),
+    [jobs]
+  );
   const dueFollowUps = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
     return appliedJobs.filter((j) => {
@@ -370,11 +446,11 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   }, [baseFollowUps, duePortalFilter, followUpRecords]);
 
   const activeQueuedJobs = useMemo(
-    () => jobs.filter((j) => j.stage !== 'applied' && queuedJobIds.includes(j.id)),
+    () => jobs.filter((j) => !j.requirements?.includes('GMAPS_OFFICE') && j.stage !== 'applied' && queuedJobIds.includes(j.id)),
     [jobs, queuedJobIds]
   );
   const savedFindJobs = useMemo(
-    () => jobs.filter((j) => j.stage !== 'applied' && !queuedJobIds.includes(j.id)),
+    () => jobs.filter((j) => !j.requirements?.includes('GMAPS_OFFICE') && j.stage !== 'applied' && !queuedJobIds.includes(j.id)),
     [jobs, queuedJobIds]
   );
 

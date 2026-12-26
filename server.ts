@@ -46,6 +46,7 @@ import {
   startBackgroundMapsScrape,
   stopBackgroundMapsScrape,
   undoClearMapsOffices,
+  updateSavedMapsOfficeOutreach,
   type KolkataZoneId,
 } from './server/mapsLiveScraperService.ts';
 import {
@@ -1256,6 +1257,21 @@ export async function createCadenceApp() {
       const accountEmail = getRequestAccountEmail(req);
       const id = decodeURIComponent(String(req.params?.id || ''));
       return deleteSavedMapsOffice(accountEmail, id);
+    })
+  );
+
+  app.post(
+    '/api/maps/offices/outreach',
+    wrapStage(async (req) => {
+      const accountEmail = getRequestAccountEmail(req);
+      const { id, callStatus, isDone } = req.body ?? {};
+      if (!id || typeof id !== 'string') {
+        throw new Error('Office id is required');
+      }
+      return updateSavedMapsOfficeOutreach(accountEmail, id, {
+        callStatus: typeof callStatus === 'string' ? callStatus : undefined,
+        isDone: typeof isDone === 'boolean' ? isDone : undefined,
+      });
     })
   );
 

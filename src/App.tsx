@@ -14,6 +14,7 @@ import {
   ScrollText,
   Search,
   Settings,
+  Smartphone,
   Sun,
   UserCheck,
   X,
@@ -69,6 +70,7 @@ import { FollowUpsView } from './components/FollowUpsView';
 import { InterviewHubView } from './components/InterviewHubView';
 import { SettingsView } from './components/SettingsView';
 import { LogsView } from './components/LogsView';
+import { AndroidAppPreview } from './components/AndroidAppPreview';
 import { ApplicationStudioView, type StudioTab } from './components/ApplicationStudioView';
 import { BackgroundApplyBar } from './components/BackgroundApplyBar';
 import { OtpVerificationModal } from './components/OtpVerificationModal';
@@ -84,7 +86,7 @@ function addDaysIso(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-type PrimaryTab = 'overview' | 'discover' | 'queue' | 'followups' | 'interviews' | 'logs' | 'settings';
+type PrimaryTab = 'overview' | 'discover' | 'queue' | 'followups' | 'interviews' | 'logs' | 'android_preview' | 'settings';
 type ActiveView = PrimaryTab | 'profile' | 'studio';
 
 const BRAND_NAME = 'A&I Career Consultancy';
@@ -1355,6 +1357,7 @@ function ConsultancyWorkspace() {
     { id: 'followups', label: 'Follow-Ups', icon: MailCheck, count: followUpCount },
     { id: 'interviews', label: 'Interviews', icon: MessageSquare, count: interviewCount },
     { id: 'logs', label: 'Logs', icon: ScrollText },
+    { id: 'android_preview', label: 'Android Preview', icon: Smartphone },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
@@ -1371,7 +1374,9 @@ function ConsultancyWorkspace() {
               ? 'Interviews'
               : activeView === 'logs'
                 ? 'Logs'
-                : activeView === 'settings'
+                : activeView === 'android_preview'
+                  ? 'Android Preview'
+                  : activeView === 'settings'
                   ? 'Settings'
                   : activeView === 'profile'
                     ? 'Profile & CV'
@@ -1825,6 +1830,23 @@ function ConsultancyWorkspace() {
               )}
 
               {activeView === 'logs' && <LogsView />}
+
+              {activeView === 'android_preview' && (
+                <AndroidAppPreview
+                  accountEmail={user.email || ''}
+                  profile={profile}
+                  jobs={jobs}
+                  queuedJobIds={queuedJobIds}
+                  followUpRecords={followUpRecords}
+                  onSendFollowUp={async (job) => {
+                    openJobStudio(job.id);
+                  }}
+                  onMarkReplied={async (job) => {
+                    await handleUpdateFollowUpRecord(job.id, { responded: true });
+                  }}
+                  onOpenSettings={() => setActiveView('settings')}
+                />
+              )}
 
               {activeView === 'settings' && (
                 <SettingsView

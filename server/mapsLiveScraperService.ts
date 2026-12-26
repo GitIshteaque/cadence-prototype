@@ -83,6 +83,8 @@ export interface LiveMapsOfficeRow {
   verificationBadge?: string;
   mapsUrl: string;
   extractedAt: string;
+  callStatus?: string;
+  isDone?: boolean;
 }
 
 function getMapsStorePath(accountEmail?: string | null): string {
@@ -143,6 +145,24 @@ export function undoClearMapsOffices(accountEmail?: string | null): LiveMapsOffi
 
 export function deleteSavedMapsOffice(accountEmail: string | null | undefined, rowId: string): LiveMapsOfficeRow[] {
   const next = loadSavedMapsOffices(accountEmail).filter((r) => r.id !== rowId);
+  saveMapsOffices(accountEmail, next);
+  return next;
+}
+
+export function updateSavedMapsOfficeOutreach(
+  accountEmail: string | null | undefined,
+  rowId: string,
+  patch: { callStatus?: string; isDone?: boolean }
+): LiveMapsOfficeRow[] {
+  const rows = loadSavedMapsOffices(accountEmail);
+  const next = rows.map((r) => {
+    if (r.id !== rowId) return r;
+    return {
+      ...r,
+      ...(typeof patch.callStatus === 'string' ? { callStatus: patch.callStatus } : {}),
+      ...(typeof patch.isDone === 'boolean' ? { isDone: patch.isDone } : {}),
+    };
+  });
   saveMapsOffices(accountEmail, next);
   return next;
 }

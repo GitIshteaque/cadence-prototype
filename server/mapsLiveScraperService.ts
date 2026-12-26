@@ -94,9 +94,21 @@ function getMapsStorePath(accountEmail?: string | null): string {
 export function loadSavedMapsOffices(accountEmail?: string | null): LiveMapsOfficeRow[] {
   try {
     const file = getMapsStorePath(accountEmail);
-    if (!fs.existsSync(file)) return [];
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return Array.isArray(parsed) ? parsed : [];
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+    if (accountEmail) {
+      const guestFile = getMapsStorePath(null);
+      if (fs.existsSync(guestFile)) {
+        const guestParsed = JSON.parse(fs.readFileSync(guestFile, 'utf8'));
+        if (Array.isArray(guestParsed) && guestParsed.length > 0) {
+          saveMapsOffices(accountEmail, guestParsed);
+          return guestParsed;
+        }
+      }
+    }
+    return [];
   } catch {
     return [];
   }

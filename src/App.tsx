@@ -544,10 +544,14 @@ function ConsultancyWorkspace() {
     let cancelled = false;
     async function backupMapsToFirestore() {
       try {
-        const res = await fetch('/api/maps/offices', {
+        let res = await fetch('/api/maps/offices', {
           headers: user?.email ? { 'X-Account-Email': user.email } : undefined,
         });
-        const json = await res.json().catch(() => null);
+        let json = await res.json().catch(() => null);
+        if (!cancelled && (!json?.ok || !Array.isArray(json.data) || json.data.length === 0)) {
+          res = await fetch('/api/maps/offices');
+          json = await res.json().catch(() => null);
+        }
         if (cancelled || !json?.ok || !Array.isArray(json.data) || json.data.length === 0) return;
 
         const existingKeys = new Set(

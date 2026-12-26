@@ -125,6 +125,11 @@ function ConsultancyWorkspace() {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<ActiveView>('overview');
+  const [isMobileRoute, setIsMobileRoute] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return window.location.pathname === '/mobile' || params.get('mobile') === '1';
+  });
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [studioInitialTab, setStudioInitialTab] = useState<StudioTab | null>(null);
   const [studioAutoFocusEmail, setStudioAutoFocusEmail] = useState(false);
@@ -1383,6 +1388,40 @@ function ConsultancyWorkspace() {
                     : selectedJob
                       ? `${selectedJob.company} — ${selectedJob.title}`
                       : 'CV & Cover Letter';
+
+  if (isMobileRoute) {
+    return (
+      <AndroidAppPreview
+        fullScreen
+        accountEmail={user.email || ''}
+        profile={profile || createEmptyProfile(user.uid, user.email || '', user.displayName || '')}
+        jobs={jobs}
+        queuedJobIds={queuedJobIds}
+        followUpRecords={followUpRecords}
+        onSendFollowUp={async (job) => {
+          setIsMobileRoute(false);
+          if (typeof window !== 'undefined') window.history.replaceState({}, '', '/');
+          openJobStudio(job.id);
+        }}
+        onMarkReplied={async (job) => {
+          await handleUpdateFollowUpRecord(job.id, { responded: true });
+        }}
+        onAddToQueue={handleAddToQueue}
+        onMarkAppliedAndMailed={(job) =>
+          handleCompleteApplication(job, { portalApplied: true, emailSent: true })
+        }
+        onOpenSettings={() => {
+          setIsMobileRoute(false);
+          if (typeof window !== 'undefined') window.history.replaceState({}, '', '/');
+          setActiveView('settings');
+        }}
+        onExitFullScreen={() => {
+          setIsMobileRoute(false);
+          if (typeof window !== 'undefined') window.history.replaceState({}, '', '/');
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F8F9FA] flex">

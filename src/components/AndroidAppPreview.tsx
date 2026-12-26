@@ -52,6 +52,7 @@ interface MapsOfficeRow {
 }
 
 interface AndroidAppPreviewProps {
+  fullScreen?: boolean;
   accountEmail: string;
   profile: CandidateProfile;
   jobs: JobApplication[];
@@ -62,6 +63,7 @@ interface AndroidAppPreviewProps {
   onAddToQueue: (jobIds: string[]) => Promise<void>;
   onMarkAppliedAndMailed: (job: JobApplication) => Promise<void>;
   onOpenSettings: () => void;
+  onExitFullScreen?: () => void;
 }
 
 type MobileTab = 'home' | 'calls' | 'due' | 'queue' | 'settings';
@@ -102,6 +104,7 @@ function getJobPortalLabel(job: JobApplication, rec?: FollowUpRecord): string {
 }
 
 export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
+  fullScreen = false,
   accountEmail,
   profile,
   jobs,
@@ -112,6 +115,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   onAddToQueue,
   onMarkAppliedAndMailed,
   onOpenSettings,
+  onExitFullScreen,
 }) => {
   const [tab, setTab] = useState<MobileTab>('home');
   const [mapsRows, setMapsRows] = useState<MapsOfficeRow[]>([]);
@@ -133,20 +137,36 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('Just now');
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [llmLiveLabel, setLlmLiveLabel] = useState<string>('Google Gemini API (Auto-Connected)');
+  const [copiedMobileUrl, setCopiedMobileUrl] = useState(false);
+
+  const mobileWebUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/mobile` : 'https://cadence-prototype-kohl.vercel.app/mobile';
+
+  const accountHeaders: Record<string, string> = accountEmail ? { 'X-Account-Email': accountEmail } : {};
 
   const loadAllLiveSync = async () => {
     setLoadingMaps(true);
     setLoadingLogs(true);
     try {
-      const [mapsRes, logsRes] = await Promise.all([
-        fetch('/api/maps/offices').then((r) => r.json()).catch(() => null),
+      const [mapsRes, logsRes, llmRes] = await Promise.all([
+        fetch('/api/maps/offices', { headers: accountHeaders }).then((r) => r.json()).catch(() => null),
         pipelineApi.getBackendLogs({ limit: 20 }).catch(() => null),
+        pipelineApi.getLlmSettings().catch(() => null),
       ]);
       if (mapsRes?.ok && Array.isArray(mapsRes.data)) {
         setMapsRows(mapsRes.data);
       }
       if (logsRes?.data?.logs) {
         setBackendLogs(logsRes.data.logs);
+      }
+      if (llmRes?.data) {
+        const active = llmRes.data.activeProvider || 'gemini';
+        setLlmLiveLabel(
+          active === 'gemini'
+            ? 'Google Gemini API (Live & Connected)'
+            : `${active.toUpperCase()} + Gemini Fallback (Live)`
+        );
       }
       setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
       setSyncNotice(`Synced live data for ${accountEmail || 'your account'}`);
@@ -167,7 +187,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
     try {
       await fetch('/api/maps/offices/outreach', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...accountHeaders },
         body: JSON.stringify({ id: rowId, ...patch }),
       });
       setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -188,7 +208,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
       const company = cleanCompany(row.company);
       const res = await fetch('/api/maps/call-prep', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...accountHeaders },
         body: JSON.stringify({
           candidateName: profile.fullName || 'Candidate',
           candidateHeadline: role,
@@ -380,52 +400,14 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   const readyToCallCount = mapsRows.filter((r) => (r.callStatus || 'Ready to Call') === 'Ready to Call' && !r.isDone).length;
   const callsPct = mapsRows.length > 0 ? Math.round((callsDoneCount / mapsRows.length) * 100) : 0;
 
-  return (
-    <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left: Architecture & Sync Guide */}
-      <div className="lg:col-span-5 space-y-4">
-        <div className="bg-white border border-[#E4E4E7] rounded-lg p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <Smartphone className="w-5 h-5 text-[#15803D]" />
-            <h1 className="text-lg font-semibold text-[#18181B]">Android Companion App Preview</h1>
-          </div>
-          <p className="text-xs text-[#52525B] leading-relaxed">
-            Redesigned with a proper <strong>Overview Homepage</strong>, <strong>Status Filter Chips</strong>, <strong>Collapsible Call Prep</strong>, <strong>2-Way Queue Sync</strong>, and <strong>Settings + Backend Server Logs</strong>.
-          </p>
-          <div className="border-t border-[#E4E4E7] pt-3 space-y-2 text-xs text-[#52525B]">
-            <div className="flex items-center gap-2 text-[#18181B] font-medium">
-              <UserCheck className="w-4 h-4 text-[#15803D]" />
-              Google Account: <span className="font-mono">{accountEmail || 'Not signed in'}</span>
-            </div>
-            <div>• <strong>Home Dashboard:</strong> Live progress dial, Due Follow-Ups, Queue count &amp; quick jumps.</div>
-            <div>• <strong>Calls Filter &amp; Toggle:</strong> Filter by Ready to Call / No Answer / Follow Up / Done ✓, and open/close Call Prep cleanly.</div>
-            <div>• <strong>2-Way Queue Sync:</strong> Queuing a saved job or marking a queued job as <em>Applied &amp; Emailed</em> updates the Web View immediately.</div>
-            <div>• <strong>Settings + Server Logs:</strong> Inspect live backend logs and last sync state directly from mobile.</div>
-          </div>
-          <div className="pt-2 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void loadAllLiveSync()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] rounded-md hover:bg-[#1E293B]"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingMaps ? 'animate-spin' : ''}`} />
-              Sync All Live Data
-            </button>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
-            >
-              Backend &amp; Tunnel Settings
-            </button>
-          </div>
-          {syncNotice && <div className="text-[11px] text-[#15803D] font-medium">{syncNotice}</div>}
-        </div>
-      </div>
-
-      {/* Right: Authentic Interactive Android Phone Frame (390px) */}
-      <div className="lg:col-span-7 flex justify-center">
-        <div className="w-full max-w-[390px] h-[760px] bg-[#0B111C] text-[#F4F4F5] rounded-[36px] border-[6px] border-[#27272A] shadow-2xl flex flex-col overflow-hidden">
+  const phoneShell = (
+    <div
+      className={
+        fullScreen
+          ? 'min-h-[100dvh] w-full max-w-md mx-auto bg-[#0B111C] text-[#F4F4F5] flex flex-col'
+          : 'w-full max-w-[390px] h-[760px] bg-[#0B111C] text-[#F4F4F5] rounded-[36px] border-[6px] border-[#27272A] shadow-2xl flex flex-col overflow-hidden'
+      }
+    >
           {/* Android Status Bar */}
           <div className="px-5 pt-2.5 pb-1.5 flex items-center justify-between text-[11px] text-[#94A3B8] bg-[#0E1523]">
             <span className="font-semibold text-[#F4F4F5]">Cadence Mobile</span>
@@ -1008,7 +990,7 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                   </div>
                   <div className="font-mono text-[#38BDF8]">{accountEmail || 'Not signed in'}</div>
                   <div className="text-[11px] text-[#94A3B8]">
-                    AI Engine: <span className="text-[#4ADE80] font-medium">Google Gemini API (Multi-Device Cloud)</span>
+                    AI Engine: <span className="text-[#4ADE80] font-medium">{llmLiveLabel}</span>
                   </div>
                   <div className="text-[11px] text-[#94A3B8]">
                     Target Role: <span className="text-white">{sanitizeEntryRole(profile.headline)}</span> · Last Sync: {lastSyncedAt}
@@ -1065,12 +1047,21 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                 >
                   Open Full Backend &amp; Tunnel Settings
                 </button>
+                {fullScreen && onExitFullScreen && (
+                  <button
+                    type="button"
+                    onClick={onExitFullScreen}
+                    className="w-full py-2 text-xs font-medium bg-[#0E1523] text-[#94A3B8] border border-[#263347] rounded-lg"
+                  >
+                    Switch to Full Desktop Workspace
+                  </button>
+                )}
               </div>
             )}
           </div>
 
           {/* 5-Tab Android Bottom Navigation */}
-          <div className="bg-[#0E1523] border-t border-[#263347] px-1.5 py-1.5 grid grid-cols-5 gap-0.5 text-[10px]">
+          <div className="bg-[#0E1523] border-t border-[#263347] px-1.5 py-1.5 grid grid-cols-5 gap-0.5 text-[10px] sticky bottom-0">
             <button
               type="button"
               onClick={() => setTab('home')}
@@ -1113,6 +1104,87 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
             </button>
           </div>
         </div>
+  );
+
+  if (fullScreen) {
+    return <div className="min-h-[100dvh] bg-[#0B111C]">{phoneShell}</div>;
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Left: Architecture & Live Mobile Web Link */}
+      <div className="lg:col-span-5 space-y-4">
+        <div className="bg-white border border-[#E4E4E7] rounded-lg p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <Smartphone className="w-5 h-5 text-[#15803D]" />
+            <h1 className="text-lg font-semibold text-[#18181B]">Hosted Mobile Companion (Vercel)</h1>
+          </div>
+          <p className="text-xs text-[#52525B] leading-relaxed">
+            Open the live <strong>/mobile</strong> URL directly on your phone browser—just <strong>Sign in with Google</strong> and all your backend API keys, Calls, Due Follow-Ups, Queue, and Server Logs work automatically with zero APK install issues.
+          </p>
+
+          <div className="bg-[#F8F9FA] border border-[#E4E4E7] rounded-md p-3 space-y-2">
+            <div className="text-[11px] font-semibold text-[#52525B]">LIVE MOBILE LINK</div>
+            <div className="text-xs font-mono text-[#18181B] break-all">{mobileWebUrl}</div>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href="/mobile"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#15803D] rounded-md hover:bg-[#166534]"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open Mobile App
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(mobileWebUrl);
+                  setCopiedMobileUrl(true);
+                  setTimeout(() => setCopiedMobileUrl(false), 1800);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+              >
+                {copiedMobileUrl ? <Check className="w-3.5 h-3.5 text-[#15803D]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedMobileUrl ? 'Copied!' : 'Copy Mobile Link'}
+              </button>
+            </div>
+          </div>
+
+          <div className="border-t border-[#E4E4E7] pt-3 space-y-2 text-xs text-[#52525B]">
+            <div className="flex items-center gap-2 text-[#18181B] font-medium">
+              <UserCheck className="w-4 h-4 text-[#15803D]" />
+              Google Account: <span className="font-mono">{accountEmail || 'Not signed in'}</span>
+            </div>
+            <div>• <strong>Zero Setup:</strong> Sign in with Google on any phone; Gemini API &amp; SMTP stay connected in the backend.</div>
+            <div>• <strong>Home Dashboard:</strong> Daily Min 2 Calls target, Due Follow-Ups, Queue &amp; Server Logs.</div>
+            <div>• <strong>2-Way Sync:</strong> Every call tick, email, or queue update reflects immediately on desktop.</div>
+          </div>
+
+          <div className="pt-1 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void loadAllLiveSync()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] rounded-md hover:bg-[#1E293B]"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingMaps ? 'animate-spin' : ''}`} />
+              Sync All Live Data
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#18181B] bg-white border border-[#E4E4E7] rounded-md hover:bg-[#F8F9FA]"
+            >
+              Backend Settings
+            </button>
+          </div>
+          {syncNotice && <div className="text-[11px] text-[#15803D] font-medium">{syncNotice}</div>}
+        </div>
+      </div>
+
+      {/* Right: Authentic Interactive Android Phone Frame (390px) */}
+      <div className="lg:col-span-7 flex justify-center">
+        {phoneShell}
       </div>
     </div>
   );

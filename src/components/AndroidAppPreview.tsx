@@ -89,6 +89,18 @@ function normalizeWhatsAppPhone(raw?: string): string {
   return digits.length >= 8 && !digits.startsWith('91') ? `91${digits}` : digits;
 }
 
+function getJobPortalLabel(job: JobApplication, rec?: FollowUpRecord): string {
+  if (rec?.portalName?.trim()) return rec.portalName.trim();
+  const url = String(job.sourceUrl || '').toLowerCase();
+  if (url.includes('linkedin')) return 'LinkedIn';
+  if (url.includes('naukri')) return 'Naukri';
+  if (url.includes('apna')) return 'Apna';
+  if (url.includes('shine')) return 'Shine';
+  if (url.includes('foundit') || url.includes('monsterindia')) return 'Foundit';
+  if (url.includes('internshala')) return 'Internshala';
+  return 'Other';
+}
+
 export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   accountEmail,
   profile,
@@ -107,7 +119,9 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
   const [searchText, setSearchText] = useState('');
   const [callStatusFilter, setCallStatusFilter] = useState<string>('All');
   const [followFilter, setFollowFilter] = useState<'due' | 'all' | 'replied'>('due');
+  const [duePortalFilter, setDuePortalFilter] = useState<string>('All');
   const [queueSubTab, setQueueSubTab] = useState<'queued' | 'saved'>('queued');
+  const [queuePortalFilter, setQueuePortalFilter] = useState<string>('All');
 
   const [prepByRowId, setPrepByRowId] = useState<Record<string, { callIntro: string; directAsk: string }>>({});
   const [openPrepIds, setOpenPrepIds] = useState<Record<string, boolean>>({});
@@ -318,8 +332,22 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
     [appliedJobs, followUpRecords]
   );
 
-  const visibleFollowUps =
+  const baseFollowUps =
     followFilter === 'due' ? dueFollowUps : followFilter === 'replied' ? repliedJobs : appliedJobs;
+
+  const duePortalCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const j of baseFollowUps) {
+      const p = getJobPortalLabel(j, followUpRecords[j.id]);
+      counts[p] = (counts[p] || 0) + 1;
+    }
+    return counts;
+  }, [baseFollowUps, followUpRecords]);
+
+  const visibleFollowUps = useMemo(() => {
+    if (duePortalFilter === 'All') return baseFollowUps;
+    return baseFollowUps.filter((j) => getJobPortalLabel(j, followUpRecords[j.id]) === duePortalFilter);
+  }, [baseFollowUps, duePortalFilter, followUpRecords]);
 
   const activeQueuedJobs = useMemo(
     () => jobs.filter((j) => j.stage !== 'applied' && queuedJobIds.includes(j.id)),
@@ -330,7 +358,25 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
     [jobs, queuedJobIds]
   );
 
+  const baseQueueJobs = queueSubTab === 'queued' ? activeQueuedJobs : savedFindJobs;
+
+  const queuePortalCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const j of baseQueueJobs) {
+      const p = getJobPortalLabel(j, followUpRecords[j.id]);
+      counts[p] = (counts[p] || 0) + 1;
+    }
+    return counts;
+  }, [baseQueueJobs, followUpRecords]);
+
+  const visibleQueueJobs = useMemo(() => {
+    if (queuePortalFilter === 'All') return baseQueueJobs;
+    return baseQueueJobs.filter((j) => getJobPortalLabel(j, followUpRecords[j.id]) === queuePortalFilter);
+  }, [baseQueueJobs, queuePortalFilter, followUpRecords]);
+
   const callsDoneCount = mapsRows.filter((r) => r.isDone).length;
+  const dailyMinTarget = 2;
+  const dailyTargetMet = callsDoneCount >= dailyMinTarget;
   const readyToCallCount = mapsRows.filter((r) => (r.callStatus || 'Ready to Call') === 'Ready to Call' && !r.isDone).length;
   const callsPct = mapsRows.length > 0 ? Math.round((callsDoneCount / mapsRows.length) * 100) : 0;
 
@@ -432,9 +478,21 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                     <span className="text-xs font-bold text-white">{callsPct}%</span>
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="text-xs font-semibold text-white">Daily Outreach Progress</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-white">Daily Outreach (Min 2 Calls)</div>
+                      <span
+                        className={`px-1.5 py-0.5 text-[9px] font-semibold rounded ${
+                          dailyTargetMet
+                            ? 'bg-[#064E3B] text-[#6EE7B7]'
+                            : 'bg-[#78350F] text-[#FDE68A]'
+                        }`}
+                      >
+                        {dailyTargetMet ? 'Target Met ✓' : `${Math.min(callsDoneCount, dailyMinTarget)}/${dailyMinTarget} Min`}
+                      </span>
+                    </div>
                     <div className="text-[11px] text-[#94A3B8]">
-                      {callsDoneCount} of {mapsRows.length} Kolkata offices contacted
+                      {callsDoneCount} of {mapsRows.length} offices contacted
+                      {!dailyTargetMet && ` · Need ${dailyMinTarget - callsDoneCount} more`}
                     </div>
                     <div className="w-full h-1.5 bg-[#0B111C] rounded-full overflow-hidden">
                       <div className="h-full bg-[#22C55E]" style={{ width: `${callsPct}%` }} />
@@ -738,25 +796,54 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setFollowFilter('due')}
+                    onClick={() => { setFollowFilter('due'); setDuePortalFilter('All'); }}
                     className={`px-2.5 py-1 text-[11px] rounded-full font-medium ${followFilter === 'due' ? 'bg-[#38BDF8] text-[#090D16]' : 'bg-[#131B2A] text-[#94A3B8]'}`}
                   >
                     Due ({dueFollowUps.length})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFollowFilter('all')}
+                    onClick={() => { setFollowFilter('all'); setDuePortalFilter('All'); }}
                     className={`px-2.5 py-1 text-[11px] rounded-full font-medium ${followFilter === 'all' ? 'bg-[#38BDF8] text-[#090D16]' : 'bg-[#131B2A] text-[#94A3B8]'}`}
                   >
                     All ({appliedJobs.length})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFollowFilter('replied')}
+                    onClick={() => { setFollowFilter('replied'); setDuePortalFilter('All'); }}
                     className={`px-2.5 py-1 text-[11px] rounded-full font-medium ${followFilter === 'replied' ? 'bg-[#38BDF8] text-[#090D16]' : 'bg-[#131B2A] text-[#94A3B8]'}`}
                   >
                     Replied ({repliedJobs.length})
                   </button>
+                </div>
+
+                {/* Portal-Wise Distribution Chips */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setDuePortalFilter('All')}
+                    className={`px-2 py-0.5 text-[10px] rounded-md whitespace-nowrap shrink-0 ${
+                      duePortalFilter === 'All'
+                        ? 'bg-[#1E293B] text-white border border-[#38BDF8]'
+                        : 'bg-[#131B2A] text-[#94A3B8] border border-[#263347]'
+                    }`}
+                  >
+                    All Portals ({baseFollowUps.length})
+                  </button>
+                  {Object.entries(duePortalCounts).map(([portal, count]) => (
+                    <button
+                      key={portal}
+                      type="button"
+                      onClick={() => setDuePortalFilter(portal)}
+                      className={`px-2 py-0.5 text-[10px] rounded-md whitespace-nowrap shrink-0 ${
+                        duePortalFilter === portal
+                          ? 'bg-[#1E293B] text-white border border-[#38BDF8]'
+                          : 'bg-[#131B2A] text-[#94A3B8] border border-[#263347]'
+                      }`}
+                    >
+                      {portal} ({count})
+                    </button>
+                  ))}
                 </div>
 
                 {visibleFollowUps.length === 0 ? (
@@ -808,28 +895,57 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setQueueSubTab('queued')}
+                    onClick={() => { setQueueSubTab('queued'); setQueuePortalFilter('All'); }}
                     className={`px-2.5 py-1 text-[11px] rounded-full font-medium ${queueSubTab === 'queued' ? 'bg-[#38BDF8] text-[#090D16]' : 'bg-[#131B2A] text-[#94A3B8]'}`}
                   >
                     Apply Queue ({activeQueuedJobs.length})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setQueueSubTab('saved')}
+                    onClick={() => { setQueueSubTab('saved'); setQueuePortalFilter('All'); }}
                     className={`px-2.5 py-1 text-[11px] rounded-full font-medium ${queueSubTab === 'saved' ? 'bg-[#38BDF8] text-[#090D16]' : 'bg-[#131B2A] text-[#94A3B8]'}`}
                   >
                     Find Jobs / Saved ({savedFindJobs.length})
                   </button>
                 </div>
 
-                {(queueSubTab === 'queued' ? activeQueuedJobs : savedFindJobs).length === 0 ? (
+                {/* Portal-Wise Distribution Chips */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setQueuePortalFilter('All')}
+                    className={`px-2 py-0.5 text-[10px] rounded-md whitespace-nowrap shrink-0 ${
+                      queuePortalFilter === 'All'
+                        ? 'bg-[#1E293B] text-white border border-[#38BDF8]'
+                        : 'bg-[#131B2A] text-[#94A3B8] border border-[#263347]'
+                    }`}
+                  >
+                    All Portals ({baseQueueJobs.length})
+                  </button>
+                  {Object.entries(queuePortalCounts).map(([portal, count]) => (
+                    <button
+                      key={portal}
+                      type="button"
+                      onClick={() => setQueuePortalFilter(portal)}
+                      className={`px-2 py-0.5 text-[10px] rounded-md whitespace-nowrap shrink-0 ${
+                        queuePortalFilter === portal
+                          ? 'bg-[#1E293B] text-white border border-[#38BDF8]'
+                          : 'bg-[#131B2A] text-[#94A3B8] border border-[#263347]'
+                      }`}
+                    >
+                      {portal} ({count})
+                    </button>
+                  ))}
+                </div>
+
+                {visibleQueueJobs.length === 0 ? (
                   <div className="bg-[#131B2A] border border-[#263347] rounded-lg p-6 text-center text-xs text-[#94A3B8]">
                     {queueSubTab === 'queued'
-                      ? 'Apply Queue is empty. Switch to Saved or queue jobs from Find Jobs.'
-                      : 'No unqueued saved jobs right now.'}
+                      ? 'Apply Queue is empty for this portal.'
+                      : 'No unqueued saved jobs for this portal.'}
                   </div>
                 ) : (
-                  (queueSubTab === 'queued' ? activeQueuedJobs : savedFindJobs).map((job) => (
+                  visibleQueueJobs.map((job) => (
                     <div key={job.id} className="bg-[#131B2A] border border-[#263347] rounded-xl p-3 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -888,9 +1004,12 @@ export const AndroidAppPreview: React.FC<AndroidAppPreviewProps> = ({
                 <div className="bg-[#131B2A] border border-[#263347] rounded-xl p-3.5 space-y-1.5">
                   <div className="flex items-center gap-2 font-semibold text-white">
                     <ShieldCheck className="w-4 h-4 text-[#4ADE80]" />
-                    Google Account &amp; Multi-Device Sync
+                    Google Account &amp; Gemini API Sync
                   </div>
                   <div className="font-mono text-[#38BDF8]">{accountEmail || 'Not signed in'}</div>
+                  <div className="text-[11px] text-[#94A3B8]">
+                    AI Engine: <span className="text-[#4ADE80] font-medium">Google Gemini API (Multi-Device Cloud)</span>
+                  </div>
                   <div className="text-[11px] text-[#94A3B8]">
                     Target Role: <span className="text-white">{sanitizeEntryRole(profile.headline)}</span> · Last Sync: {lastSyncedAt}
                   </div>

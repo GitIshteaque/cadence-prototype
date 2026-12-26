@@ -1,6 +1,6 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
+  "versionCode": 3,
+  "versionName": "1.2.0",
   "apkUrl": "/downloads/cadence-android.apk",
-  "releaseNotes": "1:1 Cadence Web Viewer replica inside Android with native WhatsApp + PDF CV bridge, persistent Portal Logins, Cloudflare Tunnel backend sync, and RAM/battery optimization."
+  "releaseNotes": "Native Android Companion v1.2.0: Overview Dashboard (min 2 daily calls), Calls status chips & collapsible Call Prep, Portal-wise Due & Queue sync, Google Account + Gemini API sync, and Backend Server Logs."
 }
